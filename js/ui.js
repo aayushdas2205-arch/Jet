@@ -136,39 +136,65 @@
     syncMuteIcons();
   }
 
+  const lastHud = {};
+  function setText(key, el, val) {
+    if (lastHud[key] !== val) {
+      lastHud[key] = val;
+      el.textContent = val;
+    }
+  }
+
   function updateHud(snap) {
-    els.hudDistance.textContent = `${formatNum(snap.distance)} m`;
-    els.hudScore.textContent = formatNum(snap.score);
-    els.hudBiomeName.textContent = snap.biomeName;
-    els.hudNextCp.textContent = `CP ${snap.nextCpNum} · ${formatNum(snap.nextCpDist)}m`;
-    els.hudCpFill.style.width = `${(snap.cpProgress * 100).toFixed(1)}%`;
-    els.hudCredits.textContent = formatNum(snap.credits);
-    els.hudLevel.textContent = snap.level;
-    els.hudBoostFill.style.width = `${snap.boost.toFixed(0)}%`;
+    setText('dist', els.hudDistance, `${formatNum(snap.distance)} m`);
+    setText('score', els.hudScore, formatNum(snap.score));
+    setText('biome', els.hudBiomeName, snap.biomeName);
+    setText('nextCp', els.hudNextCp, `CP ${snap.nextCpNum} · ${formatNum(snap.nextCpDist)}m`);
+    setText('credits', els.hudCredits, formatNum(snap.credits));
+    setText('level', els.hudLevel, String(snap.level));
 
-    if (snap.combo > 1 || snap.multiplier > 1) {
-      els.hudComboPill.classList.remove('hidden');
+    const cpPct = `${(snap.cpProgress * 100).toFixed(1)}%`;
+    if (lastHud.cpPct !== cpPct) {
+      lastHud.cpPct = cpPct;
+      els.hudCpFill.style.width = cpPct;
+    }
+    const boostPct = `${snap.boost.toFixed(0)}%`;
+    if (lastHud.boostPct !== boostPct) {
+      lastHud.boostPct = boostPct;
+      els.hudBoostFill.style.width = boostPct;
+    }
+
+    const showCombo = snap.combo > 1 || snap.multiplier > 1;
+    if (lastHud.showCombo !== showCombo) {
+      lastHud.showCombo = showCombo;
+      els.hudComboPill.classList.toggle('hidden', !showCombo);
+    }
+    if (showCombo) {
       const total = (snap.multiplier * (snap.combo > 1 ? 1 + Math.min(1.5, snap.combo * 0.08) : 1)).toFixed(1);
-      els.hudCombo.textContent = `x${total}`;
-    } else {
-      els.hudComboPill.classList.add('hidden');
+      setText('combo', els.hudCombo, `x${total}`);
     }
 
-    // Hull & shield pips
-    let pips = '';
-    for (let i = 0; i < snap.maxHull; i++) {
-      pips += `<span class="pip ${i < snap.hull ? 'hull' : ''}"></span>`;
+    const pipKey = `${snap.maxHull}_${snap.hull}_${snap.shields}`;
+    if (lastHud.pipKey !== pipKey) {
+      lastHud.pipKey = pipKey;
+      let pips = '';
+      for (let i = 0; i < snap.maxHull; i++) {
+        pips += `<span class="pip ${i < snap.hull ? 'hull' : ''}"></span>`;
+      }
+      for (let s = 0; s < snap.shields; s++) {
+        pips += '<span class="pip shield"></span>';
+      }
+      els.hudHearts.innerHTML = pips;
     }
-    for (let s = 0; s < snap.shields; s++) {
-      pips += '<span class="pip shield"></span>';
-    }
-    els.hudHearts.innerHTML = pips;
 
-    // Active buffs
-    let buffs = '';
-    if (snap.boostActive) buffs += '<span class="buff-tag" style="color:#fbbf24">BOOST</span>';
-    if (snap.magnetTimer > 0) buffs += `<span class="buff-tag" style="color:#34d399">MAG ${Math.ceil(snap.magnetTimer)}s</span>`;
-    els.activeBuffs.innerHTML = buffs;
+    const magSec = Math.ceil(snap.magnetTimer);
+    const buffKey = `${snap.boostActive ? 1 : 0}_${magSec}`;
+    if (lastHud.buffKey !== buffKey) {
+      lastHud.buffKey = buffKey;
+      let buffs = '';
+      if (snap.boostActive) buffs += '<span class="buff-tag" style="color:#fbbf24">BOOST</span>';
+      if (magSec > 0) buffs += `<span class="buff-tag" style="color:#34d399">MAG ${magSec}s</span>`;
+      els.activeBuffs.innerHTML = buffs;
+    }
   }
 
   const game = new window.JetGame(els.canvas, save, {
@@ -249,7 +275,12 @@
     if (previewRenderer) return;
     const w = 280;
     const h = 112;
-    previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    try {
+      previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, stencil: false });
+    } catch {
+      return;
+    }
+    previewRenderer.domElement.addEventListener('webglcontextlost', (e) => e.preventDefault());
     previewRenderer.setSize(w, h, false);
     previewRenderer.setPixelRatio(1);
     previewRenderer.outputColorSpace = THREE.SRGBColorSpace;
@@ -389,11 +420,14 @@
     });
   }
 
+  let lastPreviewDraw = 0;
+
   function startPreviewLoop() {
     if (previewRaf) cancelAnimationFrame(previewRaf);
     ensurePreviewRenderer();
 
     for (const item of previewCanvases) {
+      if (!item.ctx) item.ctx = item.canvas.getContext('2d');
       if (!previewMeshes.has(item.jet.id)) {
         const obj = window.JET_3D.createJetMesh(item.jet, { shielded: item.jet.perks.startShield > 0 });
         obj.group.visible = false;
@@ -402,30 +436,36 @@
       }
     }
 
+    const modalEl = els.hangarOverlay.querySelector('.modal-card');
     const draw = (now) => {
-      const t = now / 1000;
-      const tabJetsActive = $('tabJets').classList.contains('active');
-      if (tabJetsActive) {
-        for (let i = 0; i < previewCanvases.length; i++) {
-          const item = previewCanvases[i];
-          const obj = previewMeshes.get(item.jet.id);
-          if (!obj) continue;
-          obj.group.visible = true;
-          obj.group.position.set(0, Math.sin(t * 2 + i) * 0.14, 0);
-          obj.group.rotation.order = 'YXZ';
-          obj.group.rotation.set(0.14, t * 0.72 + i * 0.9, Math.sin(t * 1.3 + i) * 0.08);
-          obj.update(t, false, item.jet.perks.startShield > 0);
-          previewRenderer.clear();
-          previewRenderer.render(previewScene, previewCamera);
-          obj.group.visible = false;
+      if (els.hangarOverlay.classList.contains('hidden')) return;
+      previewRaf = requestAnimationFrame(draw);
+      if (document.hidden || !previewRenderer || previewRenderer.getContext().isContextLost()) return;
+      if (now - lastPreviewDraw < 33) return;
+      if (!$('tabJets').classList.contains('active')) return;
+      lastPreviewDraw = now;
 
-          const ctx = item.canvas.getContext('2d');
-          ctx.clearRect(0, 0, item.canvas.width, item.canvas.height);
-          ctx.drawImage(previewRenderer.domElement, 0, 0, item.canvas.width, item.canvas.height);
+      const t = now / 1000;
+      const mRect = modalEl ? modalEl.getBoundingClientRect() : null;
+      for (let i = 0; i < previewCanvases.length; i++) {
+        const item = previewCanvases[i];
+        if (mRect) {
+          const r = item.canvas.getBoundingClientRect();
+          if (r.bottom < mRect.top - 40 || r.top > mRect.bottom + 40) continue;
         }
-      }
-      if (!els.hangarOverlay.classList.contains('hidden')) {
-        previewRaf = requestAnimationFrame(draw);
+        const obj = previewMeshes.get(item.jet.id);
+        if (!obj || !item.ctx) continue;
+        obj.group.visible = true;
+        obj.group.position.set(0, Math.sin(t * 2 + i) * 0.14, 0);
+        obj.group.rotation.order = 'YXZ';
+        obj.group.rotation.set(0.14, t * 0.72 + i * 0.9, Math.sin(t * 1.3 + i) * 0.08);
+        obj.update(t, false, item.jet.perks.startShield > 0);
+        previewRenderer.clear();
+        previewRenderer.render(previewScene, previewCamera);
+        obj.group.visible = false;
+
+        item.ctx.clearRect(0, 0, item.canvas.width, item.canvas.height);
+        item.ctx.drawImage(previewRenderer.domElement, 0, 0, item.canvas.width, item.canvas.height);
       }
     };
     previewRaf = requestAnimationFrame(draw);

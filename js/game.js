@@ -1,7 +1,8 @@
 /**
- * Full Three.js 3D chase-camera game engine for JET — Endless Sky Runner.
- * Keeps 100% compatibility with existing HUD, checkpoints, endless rewards,
- * 8 dynamic biomes, 7 unlockable jets, endless upgrades, missions, and XP leveling.
+ * Hardened, high-performance Three.js 3D chase-camera game engine for JET.
+ * Includes GPU object pooling (zero runtime allocs for trails/particles),
+ * WebGL context-loss recovery, adaptive pixel ratio, visibility auto-pause,
+ * throttled HUD updates, cached biome colors, and safe resource disposal.
  */
 (function () {
   const { BIOMES, generateCheckpointRewards } = window.JET_DATA;
@@ -11,6 +12,7 @@
     createObstacleMesh,
     createCollectibleMesh,
     createCheckpointPortal,
+    disposeObject,
   } = window.JET_3D;
 
   function clamp(v, min, max) {
@@ -21,20 +23,27 @@
     return a + (b - a) * t;
   }
 
+  const hexCache = new Map();
   function hexToRgb(hex) {
-    const clean = hex.replace('#', '');
-    const n = parseInt(clean, 16);
-    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+    let rgb = hexCache.get(hex);
+    if (!rgb) {
+      const clean = hex.replace('#', '');
+      const n = parseInt(clean, 16);
+      rgb = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+      hexCache.set(hex, rgb);
+    }
+    return rgb;
   }
 
-  function lerpColorObj(c1, c2, t) {
+  function lerpColorInto(target, c1, c2, t) {
     const a = hexToRgb(c1);
     const b = hexToRgb(c2);
-    return new THREE.Color(
+    target.setRGB(
       lerp(a[0], b[0], t) / 255,
       lerp(a[1], b[1], t) / 255,
       lerp(a[2], b[2], t) / 255
     );
+    return target;
   }
 
   function lerpRgbCss(c1, c2, t) {
@@ -49,14 +58,23 @@
       this.save = saveManager;
       this.cb = callbacks;
 
-      this.width = window.innerWidth;
-      this.height = window.innerHeight;
+      this.width = Math.max(1, window.innerWidth);
+      this.height = Math.max(1, window.innerHeight);
+      this.baseDpr = Math.min(window.devicePixelRatio || 1, 1.75);
+      this.currentDpr = this.baseDpr;
+      this.avgFrameMs = 16.7;
+      this.perfCooldown = 0;
 
       // Game states: 'menu' | 'playing' | 'paused' | 'checkpoint' | 'gameover'
       this.state = 'menu';
       this.time = 0;
       this.lastFrame = 0;
       this.rafId = null;
+      this.contextLost = false;
+      this.hidden = document.hidden;
+      this.hudAccum = 0;
+      this.resizeTimer = null;
+      this.lastFov = 62;
 
       // Biome cross-fade
       this.biomeIdx = 0;
@@ -77,8 +95,8 @@
 
       // Player state
       this.jet = {
-        x: 4.5,
-        y: 6.2,
+        x: 4.2,
+        y: 6.1,
         vx: 0,
         vy: 0,
         roll: 0,
@@ -110,11 +128,14 @@
       this.nearMisses = 0;
       this.xpAccum = 0;
 
-      // Entities & FX
+      // Entities & reusable pools
       this.obstacles = [];
       this.collectibles = [];
-      this.particles = [];
-      this.trailDots = [];
+      this.particlePool = [];
+      this.trailPool = [];
+      this.trailCursor = 0;
+      this.particleCursor = 0;
+      this.trailSpawnAccum = 0;
       this.scenery = [];
       this.clouds = [];
       this.spawnTimer = 1.1;
@@ -124,6 +145,7 @@
       this.flashEl = null;
       this.currentRewards = [];
       this.jetIdBuilt = null;
+      this.tmpColor = new THREE.Color();
 
       // Input
       this.keys = new Set();
@@ -132,8 +154,9 @@
       this.pointerNormY = 0;
 
       this.initOverlayFX();
-      this.initThree();
+      if (!this.initThree()) return;
       this.buildWorld();
+      this.initPools();
       this.applyBiomeVisuals(1, true);
       this.refreshJetModel();
       this.bindEvents();
@@ -142,7 +165,7 @@
 
     initOverlayFX() {
       const flash = document.createElement('div');
-      flash.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:8;opacity:0;background:#fff;transition:opacity 0.08s linear;';
+      flash.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:8;opacity:0;background:#fff;will-change:opacity;';
       document.body.appendChild(flash);
       this.flashEl = flash;
     }
@@ -155,12 +178,19 @@
     }
 
     initThree() {
-      this.renderer = new THREE.WebGLRenderer({
-        canvas: this.canvas,
-        antialias: true,
-        powerPreference: 'high-performance',
-      });
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      try {
+        this.renderer = new THREE.WebGLRenderer({
+          canvas: this.canvas,
+          antialias: this.baseDpr < 1.6,
+          powerPreference: 'high-performance',
+          stencil: false,
+        });
+      } catch (err) {
+        this.cb.onToast?.('WebGL unavailable — try enabling hardware acceleration.', 'gold');
+        return false;
+      }
+
+      this.renderer.setPixelRatio(this.currentDpr);
       this.renderer.setSize(this.width, this.height, false);
       this.renderer.outputColorSpace = THREE.SRGBColorSpace;
 
@@ -185,20 +215,20 @@
       // Sky dome gradient texture
       this.skyCanvas = document.createElement('canvas');
       this.skyCanvas.width = 4;
-      this.skyCanvas.height = 256;
+      this.skyCanvas.height = 128;
       const b0 = BIOMES[0];
       updateSkyCanvas(this.skyCanvas, b0.skyTop, b0.skyMid, b0.skyBottom);
       this.skyTex = new THREE.CanvasTexture(this.skyCanvas);
       this.skyDome = new THREE.Mesh(
-        new THREE.SphereGeometry(260, 24, 16),
+        new THREE.SphereGeometry(260, 20, 12),
         new THREE.MeshBasicMaterial({ map: this.skyTex, side: THREE.BackSide, fog: false })
       );
       this.scene.add(this.skyDome);
 
-      // Glowing 3D Sun / Moon
+      // Glowing 3D Sun / Moon with soft radial halo sprite
       this.sunGroup = new THREE.Group();
       this.sunDisc = new THREE.Mesh(
-        new THREE.SphereGeometry(11, 20, 16),
+        new THREE.SphereGeometry(11, 16, 12),
         new THREE.MeshBasicMaterial({ color: 0xfde68a, fog: false })
       );
       const haloCanvas = document.createElement('canvas');
@@ -229,8 +259,8 @@
       this.scene.add(this.sunGroup);
 
       // Starfield
-      const starPos = new Float32Array(180 * 3);
-      for (let i = 0; i < 180; i++) {
+      const starPos = new Float32Array(140 * 3);
+      for (let i = 0; i < 140; i++) {
         starPos[i * 3] = (Math.random() - 0.5) * 260;
         starPos[i * 3 + 1] = 18 + Math.random() * 110;
         starPos[i * 3 + 2] = -60 - Math.random() * 150;
@@ -242,7 +272,7 @@
       this.scene.add(this.stars);
 
       // Aurora ribbon
-      const aurGeo = new THREE.PlaneGeometry(180, 18, 28, 1);
+      const aurGeo = new THREE.PlaneGeometry(180, 18, 22, 1);
       const posAttr = aurGeo.attributes.position;
       for (let i = 0; i < posAttr.count; i++) {
         const px = posAttr.getX(i);
@@ -263,9 +293,9 @@
       this.aurora.rotation.x = 0.25;
       this.scene.add(this.aurora);
 
-      // Soft ground shadow disc beneath the player jet for crisp altitude readability
+      // Ground altitude shadow disc
       this.shadowDisc = new THREE.Mesh(
-        new THREE.CircleGeometry(1.75, 20).rotateX(-Math.PI / 2),
+        new THREE.CircleGeometry(1.75, 16).rotateX(-Math.PI / 2),
         new THREE.MeshBasicMaterial({
           color: 0x050b14,
           transparent: true,
@@ -276,16 +306,16 @@
       this.shadowDisc.position.set(0, -0.35, 0);
       this.scene.add(this.shadowDisc);
 
-      // Magnet aura ring around jet
+      // Magnet aura ring
       this.magnetRing = new THREE.Mesh(
-        new THREE.TorusGeometry(2.9, 0.07, 8, 32).rotateX(Math.PI / 2),
+        new THREE.TorusGeometry(2.9, 0.07, 8, 24).rotateX(Math.PI / 2),
         new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.65 })
       );
       this.magnetRing.visible = false;
       this.scene.add(this.magnetRing);
 
-      // Weather particle points
-      const wCount = 220;
+      // Weather points
+      const wCount = 160;
       const wPos = new Float32Array(wCount * 3);
       for (let i = 0; i < wCount; i++) {
         wPos[i * 3] = (Math.random() - 0.5) * 56;
@@ -298,23 +328,46 @@
       this.weatherPoints = new THREE.Points(wGeo, this.weatherMat);
       this.scene.add(this.weatherPoints);
 
-      // Dynamic speed lines group (active during Afterburner Boost)
+      // Speed lines for Afterburner Boost
       this.speedLines = new THREE.Group();
       const slMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.52 });
       const slGeom = new THREE.BoxGeometry(0.08, 0.08, 9);
-      for (let i = 0; i < 20; i++) {
+      for (let i = 0; i < 16; i++) {
         const line = new THREE.Mesh(slGeom, slMat);
-        const angle = (i / 20) * Math.PI * 2;
+        const angle = (i / 16) * Math.PI * 2;
         const rad = 6 + Math.random() * 10;
         line.position.set(Math.cos(angle) * rad, 6 + Math.sin(angle) * (rad * 0.5), -Math.random() * 110);
         this.speedLines.add(line);
       }
       this.speedLines.visible = false;
       this.scene.add(this.speedLines);
+
+      return true;
+    }
+
+    initPools() {
+      // Zero-allocation reusable contrail pool (1 geometry, 1 material)
+      const trailGeo = new THREE.BoxGeometry(0.12, 0.12, 0.7);
+      this.trailNormalMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 });
+      this.trailBoostMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.75 });
+      for (let i = 0; i < 56; i++) {
+        const mesh = new THREE.Mesh(trailGeo, this.trailNormalMat);
+        mesh.visible = false;
+        this.scene.add(mesh);
+        this.trailPool.push({ mesh, life: 0, active: false });
+      }
+
+      // Zero-allocation reusable particle burst pool (1 geometry, recycled meshes)
+      const partGeo = new THREE.OctahedronGeometry(0.28, 0);
+      for (let i = 0; i < 72; i++) {
+        const mesh = new THREE.Mesh(partGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
+        mesh.visible = false;
+        this.scene.add(mesh);
+        this.particlePool.push({ mesh, vx: 0, vy: 0, vz: 0, life: 0, active: false });
+      }
     }
 
     buildWorld() {
-      // Scrolling low-poly terrain tiles (2 seamless chunks)
       this.terrainMat = new THREE.MeshStandardMaterial({
         color: 0x1e4268,
         flatShading: true,
@@ -329,14 +382,13 @@
 
       this.terrainTiles = [];
       for (let t = 0; t < 2; t++) {
-        const geo = new THREE.PlaneGeometry(180, 180, 26, 22);
+        const geo = new THREE.PlaneGeometry(180, 180, 22, 18);
         geo.rotateX(-Math.PI / 2);
         const pos = geo.attributes.position;
         for (let i = 0; i < pos.count; i++) {
           const px = pos.getX(i);
           const pz = pos.getZ(i);
           const absX = Math.abs(px);
-          // Flat central flight valley, dramatic rolling ridges on the sides!
           const valley = clamp((absX - 13) / 18, 0, 1);
           const ridge =
             (Math.sin(px * 0.09 + pz * 0.06) * 4.5 +
@@ -352,35 +404,35 @@
         mesh.position.z = -t * 180;
         this.scene.add(mesh);
 
-        // Subtle corridor lane rails for crisp speed & depth cue
         const railGeo = new THREE.BoxGeometry(0.18, 0.08, 180);
         [-12.2, 12.2].forEach((rx) => {
           const rail = new THREE.Mesh(railGeo, this.gridLineMat);
           rail.position.set(rx, 0.18, 0);
           mesh.add(rail);
         });
-
         this.terrainTiles.push(mesh);
       }
 
-      // Flanking 3D peaks / towers along outer corridor
+      // Flanking peaks sharing 1 geometry
       this.sceneryMat = new THREE.MeshStandardMaterial({
         color: 0x13314c,
         flatShading: true,
         roughness: 0.8,
         metalness: 0.15,
       });
-      for (let i = 0; i < 28; i++) {
+      const peakGeo = new THREE.ConeGeometry(1, 1, 5);
+      for (let i = 0; i < 24; i++) {
         const side = i % 2 === 0 ? -1 : 1;
         const h = 10 + Math.random() * 22;
-        const w = 3.5 + Math.random() * 5.5;
-        const peak = new THREE.Mesh(new THREE.ConeGeometry(w, h, 5), this.sceneryMat);
-        peak.position.set(side * (16 + Math.random() * 26), h / 2 - 1.2, -i * 7.5);
+        const w = 3.5 + Math.random() * 5.2;
+        const peak = new THREE.Mesh(peakGeo, this.sceneryMat);
+        peak.scale.set(w, h, w);
+        peak.position.set(side * (16 + Math.random() * 26), h / 2 - 1.2, -i * 8.6);
         this.scene.add(peak);
         this.scenery.push(peak);
       }
 
-      // Floating 3D cloud puffs
+      // Clouds sharing 1 puff geometry & material
       this.cloudMat = new THREE.MeshStandardMaterial({
         color: 0xffffff,
         transparent: true,
@@ -388,16 +440,15 @@
         roughness: 1,
         metalness: 0,
       });
-      for (let i = 0; i < 20; i++) {
+      const puffGeo = new THREE.DodecahedronGeometry(1, 1);
+      for (let i = 0; i < 16; i++) {
         const cg = new THREE.Group();
-        const puffs = 3 + Math.floor(Math.random() * 2);
+        const puffs = 3;
         for (let p = 0; p < puffs; p++) {
-          const m = new THREE.Mesh(
-            new THREE.DodecahedronGeometry(2.1 + Math.random() * 1.9, 1),
-            this.cloudMat
-          );
-          m.position.set((p - 1) * 2.4, (Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 1.5);
-          m.scale.y = 0.55;
+          const m = new THREE.Mesh(puffGeo, this.cloudMat);
+          const s = 2.0 + Math.random() * 1.7;
+          m.scale.set(s, s * 0.55, s);
+          m.position.set((p - 1) * 2.4, (Math.random() - 0.5) * 1.0, (Math.random() - 0.5) * 1.3);
           cg.add(m);
         }
         const side = Math.random() < 0.5 ? -1 : 1;
@@ -408,26 +459,61 @@
     }
 
     refreshJetModel() {
+      if (!this.scene) return;
       const jetDef = this.save.getJet();
       if (this.jetIdBuilt === jetDef.id && this.jetObj) return;
       if (this.jetObj) {
         this.scene.remove(this.jetObj.group);
+        this.jetObj.dispose?.();
       }
       this.jetObj = createJetMesh(jetDef, { shielded: this.jet.shields > 0 });
       this.jetIdBuilt = jetDef.id;
+      this.trailNormalMat.color.set(jetDef.flame);
       this.scene.add(this.jetObj.group);
     }
 
     resize() {
-      this.width = window.innerWidth;
-      this.height = window.innerHeight;
+      if (!this.renderer) return;
+      this.width = Math.max(1, window.innerWidth);
+      this.height = Math.max(1, window.innerHeight);
       this.camera.aspect = this.width / this.height;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(this.width, this.height, false);
     }
 
     bindEvents() {
-      window.addEventListener('resize', () => this.resize());
+      window.addEventListener('resize', () => {
+        clearTimeout(this.resizeTimer);
+        this.resizeTimer = setTimeout(() => this.resize(), 120);
+      });
+
+      // Pause cleanly & avoid GPU drain or giant dt spikes when tab is hidden
+      document.addEventListener('visibilitychange', () => {
+        this.hidden = document.hidden;
+        if (this.hidden) {
+          this.pointerActive = false;
+          this.keys.clear();
+          if (this.state === 'playing') {
+            this.togglePause();
+          }
+        } else {
+          this.lastFrame = performance.now();
+        }
+      });
+
+      // Resilient WebGL context loss / restore handling
+      this.canvas.addEventListener('webglcontextlost', (e) => {
+        e.preventDefault();
+        this.contextLost = true;
+        if (this.state === 'playing') this.togglePause();
+        this.cb.onToast?.('Graphics context paused — restoring…', 'gold');
+      });
+      this.canvas.addEventListener('webglcontextrestored', () => {
+        this.contextLost = false;
+        this.skyTex.needsUpdate = true;
+        this.lastFrame = performance.now();
+        this.cb.onToast?.('Graphics restored', 'emerald');
+      });
 
       window.addEventListener('keydown', (e) => {
         const k = e.key.toLowerCase();
@@ -495,21 +581,27 @@
     clearDynamicEntities() {
       for (const ob of this.obstacles) {
         this.scene.remove(ob.mesh);
-        if (ob.telegraphLine) this.scene.remove(ob.telegraphLine);
+        if (ob.telegraphLine) {
+          this.scene.remove(ob.telegraphLine);
+          disposeObject(ob.telegraphLine);
+        }
       }
-      this.obstacles = [];
+      this.obstacles.length = 0;
+
       for (const c of this.collectibles) {
         this.scene.remove(c.mesh);
       }
-      this.collectibles = [];
-      for (const p of this.particles) {
-        this.scene.remove(p.mesh);
+      this.collectibles.length = 0;
+
+      for (const p of this.particlePool) {
+        p.active = false;
+        p.mesh.visible = false;
       }
-      this.particles = [];
-      for (const t of this.trailDots) {
-        this.scene.remove(t.mesh);
+      for (const t of this.trailPool) {
+        t.active = false;
+        t.mesh.visible = false;
       }
-      this.trailDots = [];
+
       if (this.checkpointGate) {
         this.scene.remove(this.checkpointGate.mesh);
         this.checkpointGate = null;
@@ -517,6 +609,7 @@
     }
 
     startRun() {
+      if (!this.renderer) return;
       window.soundEngine.unlock();
       window.soundEngine.click();
       this.clearDynamicEntities();
@@ -545,6 +638,7 @@
       this.comboTimer = 0;
       this.nearMisses = 0;
       this.xpAccum = 0;
+      this.hudAccum = 1;
 
       this.jet = {
         x: 0,
@@ -577,10 +671,11 @@
     }
 
     returnToMenu() {
+      if (!this.renderer) return;
       this.clearDynamicEntities();
       this.state = 'menu';
-      this.jet.x = 4.5;
-      this.jet.y = 6.2;
+      this.jet.x = 4.2;
+      this.jet.y = 6.1;
       this.jet.roll = 0;
       this.jet.pitch = 0;
       this.jet.yaw = 0;
@@ -613,20 +708,50 @@
       this.triggerFlash('#fbbf24', 0.16);
       window.soundEngine.boost();
       this.cb.onToast?.('AFTERBURNER BOOST!', 'gold');
-      this.emitBurst(this.jet.x, this.jet.y, 1.8, 16, 0xff8a3d, 16);
+      this.emitBurst(this.jet.x, this.jet.y, 1.8, 12, 0xff8a3d, 15);
+    }
+
+    setFovSmooth(target, dt) {
+      const next = lerp(this.camera.fov, target, dt * 6);
+      if (Math.abs(next - this.lastFov) > 0.04) {
+        this.camera.fov = next;
+        this.lastFov = next;
+        this.camera.updateProjectionMatrix();
+      }
+    }
+
+    adaptQuality(frameMs, dt) {
+      if (this.state !== 'playing') return;
+      this.avgFrameMs = this.avgFrameMs * 0.92 + frameMs * 0.08;
+      if (this.perfCooldown > 0) {
+        this.perfCooldown -= dt;
+        return;
+      }
+      if (this.avgFrameMs > 34 && this.currentDpr > 1.0) {
+        this.currentDpr = Math.max(1.0, Number((this.currentDpr - 0.25).toFixed(2)));
+        this.renderer.setPixelRatio(this.currentDpr);
+        this.renderer.setSize(this.width, this.height, false);
+        this.perfCooldown = 4.0;
+      }
     }
 
     startLoop() {
       this.lastFrame = performance.now();
       const tick = (now) => {
-        const dt = Math.min(0.05, Math.max(0.001, (now - this.lastFrame) / 1000));
+        this.rafId = requestAnimationFrame(tick);
+        if (this.hidden || this.contextLost) return;
+
+        const rawMs = now - this.lastFrame;
         this.lastFrame = now;
+        const dt = Math.min(0.05, Math.max(0.001, rawMs / 1000));
         this.time += dt;
+
+        this.adaptQuality(rawMs, dt);
+
         if (this.state === 'playing' || this.state === 'menu') {
           this.update(dt);
         }
         this.renderScene();
-        this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
     }
@@ -648,7 +773,6 @@
         this.scrollDist += this.speed * dt;
         this.updateWorldScroll(dt);
 
-        // Hero cruising showcase positioned clearly on the right open sky
         const isNarrow = this.width < 760;
         this.jet.x = isNarrow ? 0 : 4.2;
         this.jet.y = (isNarrow ? 8.2 : 6.1) + Math.sin(this.time * 1.35) * 0.55;
@@ -666,21 +790,18 @@
         this.magnetRing.visible = false;
         this.speedLines.visible = false;
 
-        this.camera.fov = lerp(this.camera.fov, 54, dt * 4);
-        this.camera.updateProjectionMatrix();
+        this.setFovSmooth(54, dt);
         this.camera.position.set(isNarrow ? 0 : 0.2, isNarrow ? 9.4 : 8.2, isNarrow ? 11.5 : 10.4);
         this.camera.lookAt(isNarrow ? 0 : 1.2, isNarrow ? 6.0 : 4.8, -14);
         return;
       }
 
-      // Active flight speed scaling
       const mults = this.getUpgradeMultipliers();
       const diffScale = 1 + Math.min(1.35, this.checkpoints * 0.08);
       const targetSpeed = this.baseSpeed * diffScale * (this.jet.boostTimer > 0 ? 1.56 : 1);
       this.speed = lerp(this.speed, targetSpeed, dt * 4);
       this.scrollDist += this.speed * dt;
 
-      // Distance, Score, and passive XP
       const deltaMeters = this.speed * dt * 0.72;
       this.distance += deltaMeters;
       this.missionDistAccum += deltaMeters;
@@ -700,7 +821,6 @@
         this.awardXp(grant, false);
       }
 
-      // Timers
       if (this.jet.invuln > 0) this.jet.invuln = Math.max(0, this.jet.invuln - dt);
       if (this.jet.boostTimer > 0) this.jet.boostTimer = Math.max(0, this.jet.boostTimer - dt);
       if (this.jet.magnetTimer > 0) this.jet.magnetTimer = Math.max(0, this.jet.magnetTimer - dt);
@@ -710,7 +830,6 @@
         if (this.comboTimer <= 0) this.combo = 0;
       }
 
-      // 3D Steering (X left/right + Y up/down)
       const moveSpeed = 16.5 * mults.handling;
       let ix = 0;
       let iy = 0;
@@ -736,12 +855,10 @@
       this.jet.x = clamp(this.jet.x + this.jet.vx * dt, -this.boundX, this.boundX);
       this.jet.y = clamp(this.jet.y + this.jet.vy * dt, this.minY, this.maxY);
 
-      // Dynamic banking roll, pitch, yaw
       this.jet.roll = lerp(this.jet.roll, clamp(-this.jet.vx * 0.048, -0.78, 0.78), dt * 12);
       this.jet.pitch = lerp(this.jet.pitch, clamp(this.jet.vy * 0.036, -0.45, 0.45), dt * 12);
       this.jet.yaw = lerp(this.jet.yaw, clamp(-this.jet.vx * 0.015, -0.22, 0.22), dt * 10);
 
-      // Update player mesh & invulnerability blink
       const blink = this.jet.invuln > 0 && this.jet.boostTimer <= 0 && Math.floor(this.time * 18) % 2 === 0;
       this.jetObj.group.visible = !blink;
       this.jetObj.group.position.set(this.jet.x, this.jet.y, 0);
@@ -750,8 +867,7 @@
       this.jetObj.update(this.time, this.jet.boostTimer > 0, this.jet.shields > 0);
 
       this.shadowDisc.position.set(this.jet.x, -0.32, 0);
-      const shScale = clamp(1.35 - this.jet.y * 0.06, 0.42, 1.15);
-      this.shadowDisc.scale.setScalar(shScale);
+      this.shadowDisc.scale.setScalar(clamp(1.35 - this.jet.y * 0.06, 0.42, 1.15));
 
       this.magnetRing.visible = this.jet.magnetTimer > 0;
       if (this.jet.magnetTimer > 0) {
@@ -760,11 +876,7 @@
         this.magnetRing.scale.setScalar(1 + Math.sin(this.time * 8) * 0.08);
       }
 
-      // Dynamic 3D chase camera
-      const targetFov = this.jet.boostTimer > 0 ? 77 : 62;
-      this.camera.fov = lerp(this.camera.fov, targetFov, dt * 6);
-      this.camera.updateProjectionMatrix();
-
+      this.setFovSmooth(this.jet.boostTimer > 0 ? 77 : 62, dt);
       const sx = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
       const sy = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
       this.camera.position.set(
@@ -775,7 +887,6 @@
       this.camera.lookAt(this.jet.x * 0.28, this.jet.y * 0.42 + 0.6, -34);
       this.camera.rotation.z = lerp(this.camera.rotation.z, clamp(-this.jet.vx * 0.008, -0.14, 0.14), dt * 6);
 
-      // Speed lines during Afterburner boost
       this.speedLines.visible = this.jet.boostTimer > 0;
       if (this.jet.boostTimer > 0) {
         for (const l of this.speedLines.children) {
@@ -787,7 +898,6 @@
       this.updateWorldScroll(dt);
       this.updateTrail(dt);
 
-      // Spawn checkpoint portal ahead of target distance
       if (!this.checkpointGate && this.distance >= this.nextCheckpointDist - 78) {
         const mesh = createCheckpointPortal();
         mesh.position.set(0, 0, -148);
@@ -795,7 +905,6 @@
         this.checkpointGate = { mesh, z: -148, passed: false };
       }
 
-      // Spawn obstacles
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && (!this.checkpointGate || this.checkpointGate.z > -115)) {
         this.spawnObstaclePattern();
@@ -803,14 +912,12 @@
         this.spawnTimer = baseInt * (0.86 + Math.random() * 0.28);
       }
 
-      // Spawn collectibles
       this.collectibleTimer -= dt;
       if (this.collectibleTimer <= 0) {
         this.spawnCollectiblePattern();
         this.collectibleTimer = 1.4 + Math.random() * 0.9;
       }
 
-      // Move checkpoint portal
       if (this.checkpointGate) {
         this.checkpointGate.z += this.speed * dt;
         this.checkpointGate.mesh.position.z = this.checkpointGate.z;
@@ -828,27 +935,25 @@
       this.updateCollectibles(dt, mults);
       this.updateParticles(dt);
 
-      this.cb.onHudUpdate?.(this.getHudSnapshot());
+      // Throttle HUD DOM updates to ~15Hz to reduce layout thrashing
+      this.hudAccum += dt;
+      if (this.hudAccum >= 0.065) {
+        this.hudAccum = 0;
+        this.cb.onHudUpdate?.(this.getHudSnapshot());
+      }
     }
 
     updateWorldScroll(dt) {
-      // Seamless terrain wrap
       for (const tile of this.terrainTiles) {
         tile.position.z += this.speed * dt;
-        if (tile.position.z > 180) {
-          tile.position.z -= 360;
-        }
+        if (tile.position.z > 180) tile.position.z -= 360;
       }
 
-      // Flanking scenery wrap
       for (const s of this.scenery) {
         s.position.z += this.speed * dt;
-        if (s.position.z > 18) {
-          s.position.z -= 210;
-        }
+        if (s.position.z > 18) s.position.z -= 206.4;
       }
 
-      // Clouds
       for (const c of this.clouds) {
         c.position.z += this.speed * 0.42 * dt;
         if (c.position.z > 22) {
@@ -858,23 +963,25 @@
         }
       }
 
-      // Weather particles
-      const biome = BIOMES[this.biomeIdx];
-      const pos = this.weatherPoints.geometry.attributes.position;
-      for (let i = 0; i < pos.count; i++) {
-        let wy = pos.getY(i);
-        let wz = pos.getZ(i) + this.speed * 0.9 * dt;
-        if (biome.weather === 'rain') wy -= 28 * dt;
-        else if (biome.weather === 'snow') wy -= 6 * dt;
-        else wy += Math.sin(this.time * 2 + i) * 1.2 * dt;
+      // Skip GPU vertex upload when weather is invisible (clear biomes)
+      if (this.weatherMat.opacity > 0.01) {
+        const biome = BIOMES[this.biomeIdx];
+        const pos = this.weatherPoints.geometry.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          let wy = pos.getY(i);
+          let wz = pos.getZ(i) + this.speed * 0.9 * dt;
+          if (biome.weather === 'rain') wy -= 28 * dt;
+          else if (biome.weather === 'snow') wy -= 6 * dt;
+          else wy += Math.sin(this.time * 2 + i) * 1.2 * dt;
 
-        if (wz > 14) wz = -140;
-        if (wy < -1) wy = 24;
-        if (wy > 25) wy = 1;
-        pos.setY(i, wy);
-        pos.setZ(i, wz);
+          if (wz > 14) wz = -140;
+          if (wy < -1) wy = 24;
+          if (wy > 25) wy = 1;
+          pos.setY(i, wy);
+          pos.setZ(i, wz);
+        }
+        pos.needsUpdate = true;
       }
-      pos.needsUpdate = true;
 
       if (this.auroraMat.opacity > 0.01) {
         this.aurora.position.x = Math.sin(this.time * 0.25) * 12;
@@ -882,29 +989,32 @@
     }
 
     updateTrail(dt) {
-      const jetDef = this.getActiveJet();
-      const color = this.jet.boostTimer > 0 ? 0xfbbf24 : parseInt(jetDef.flame.replace('#', ''), 16);
-      const offsets = jetDef.shape === 'twin' || jetDef.shape === 'apex' ? [-1.9, 1.9] : [-1.85, 1.85];
-      if (Math.random() < 0.72) {
-        offsets.forEach((ox) => {
-          const m = new THREE.Mesh(
-            new THREE.BoxGeometry(0.12, 0.12, 0.65),
-            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6 })
-          );
-          m.position.set(this.jet.x + ox * Math.cos(this.jet.roll), this.jet.y + ox * Math.sin(this.jet.roll), 1.4);
-          this.scene.add(m);
-          this.trailDots.push({ mesh: m, life: 1 });
+      this.trailSpawnAccum += dt;
+      if (this.trailSpawnAccum >= 0.032) {
+        this.trailSpawnAccum = 0;
+        const mat = this.jet.boostTimer > 0 ? this.trailBoostMat : this.trailNormalMat;
+        const cosR = Math.cos(this.jet.roll);
+        const sinR = Math.sin(this.jet.roll);
+        [-1.85, 1.85].forEach((ox) => {
+          const slot = this.trailPool[this.trailCursor];
+          this.trailCursor = (this.trailCursor + 1) % this.trailPool.length;
+          slot.active = true;
+          slot.life = 1;
+          slot.mesh.material = mat;
+          slot.mesh.visible = true;
+          slot.mesh.scale.setScalar(1);
+          slot.mesh.position.set(this.jet.x + ox * cosR, this.jet.y + ox * sinR, 1.4);
         });
       }
-      for (let i = this.trailDots.length - 1; i >= 0; i--) {
-        const t = this.trailDots[i];
+      for (const t of this.trailPool) {
+        if (!t.active) continue;
         t.mesh.position.z += this.speed * 0.9 * dt;
         t.life -= dt * 2.8;
-        t.mesh.material.opacity = Math.max(0, t.life * 0.55);
-        t.mesh.scale.setScalar(Math.max(0.1, t.life));
         if (t.life <= 0) {
-          this.scene.remove(t.mesh);
-          this.trailDots.splice(i, 1);
+          t.active = false;
+          t.mesh.visible = false;
+        } else {
+          t.mesh.scale.setScalar(t.life);
         }
       }
     }
@@ -918,7 +1028,6 @@
       const spawnZ = -152;
 
       if (cp >= 2 && roll < 0.18) {
-        // Telegraphed missile lane!
         const x = (Math.random() * 2 - 1) * (this.boundX - 1.5);
         const y = this.minY + 0.8 + Math.random() * (this.maxY - this.minY - 1.6);
         const lineGeo = new THREE.BufferGeometry().setFromPoints([
@@ -948,7 +1057,6 @@
       }
 
       if (cp >= 1 && roll < 0.42) {
-        // Floating spiked sky mine cluster
         const count = cp >= 3 ? 2 : 1;
         for (let i = 0; i < count; i++) {
           const x = (Math.random() * 2 - 1) * (this.boundX - 1.4);
@@ -974,7 +1082,6 @@
       }
 
       if (cp >= 1 && roll < 0.62) {
-        // Laser gate (vertical corridor OR horizontal altitude band)
         const orientation = Math.random() < 0.5 ? 'vertical' : 'horizontal';
         const gapSize = Math.max(5.8, 7.6 - cp * 0.18);
         const gapCenter =
@@ -997,7 +1104,6 @@
       }
 
       if (cp >= 3 && roll < 0.78) {
-        // Storm cloud bank
         const x = (Math.random() * 2 - 1) * (this.boundX - 2.2);
         const y = this.minY + 1.8 + Math.random() * (this.maxY - this.minY - 2.6);
         const mesh = createObstacleMesh('storm', {}, mainHex, edgeHex);
@@ -1018,7 +1124,6 @@
       }
 
       if (cp >= 2 && roll < 0.9) {
-        // Diagonal meteor
         const x = (Math.random() * 2 - 1) * (this.boundX + 2);
         const y = this.maxY + 2 + Math.random() * 4;
         const r = 1.25 + Math.random() * 0.5;
@@ -1040,7 +1145,6 @@
         return;
       }
 
-      // Towering sky pillar(s) — crisp classic dodge!
       const count = cp >= 2 ? 2 : 1;
       for (let i = 0; i < count; i++) {
         const w = 2.6 + Math.random() * 1.8;
@@ -1077,7 +1181,6 @@
       } else if (roll < 0.4) {
         this.addCollectible('xp', cx, cy, z0);
       } else {
-        // 3D arc line of 5 golden coins
         for (let i = 0; i < 5; i++) {
           const y = clamp(cy + Math.sin((i / 4) * Math.PI) * 1.8, this.minY + 0.6, this.maxY - 0.6);
           this.addCollectible('coin', cx, y, z0 - i * 5.2);
@@ -1090,6 +1193,17 @@
       mesh.position.set(x, y, z);
       this.scene.add(mesh);
       this.collectibles.push({ kind, mesh, x, y, z, phase: Math.random() * Math.PI * 2 });
+    }
+
+    removeObstacleAt(i) {
+      const ob = this.obstacles[i];
+      this.scene.remove(ob.mesh);
+      if (ob.telegraphLine) {
+        this.scene.remove(ob.telegraphLine);
+        disposeObject(ob.telegraphLine);
+        ob.telegraphLine = null;
+      }
+      this.obstacles.splice(i, 1);
     }
 
     updateObstacles(dt) {
@@ -1110,6 +1224,7 @@
               ob.mesh.visible = true;
               if (ob.telegraphLine) {
                 this.scene.remove(ob.telegraphLine);
+                disposeObject(ob.telegraphLine);
                 ob.telegraphLine = null;
               }
             }
@@ -1145,28 +1260,23 @@
         }
 
         if (ob.z > 16 || ob.y < -6) {
-          this.scene.remove(ob.mesh);
-          if (ob.telegraphLine) this.scene.remove(ob.telegraphLine);
-          this.obstacles.splice(i, 1);
+          this.removeObstacleAt(i);
           continue;
         }
 
-        // Only evaluate collision/near-miss when crossing the jet Z plane
         if (Math.abs(ob.z) < 2.2) {
           const dist = this.getObstacleDistance(ob, jx, jy);
           if (dist <= jr) {
             if (this.jet.boostTimer > 0) {
               this.score += 65 * this.multiplier;
-              this.emitBurst(jx, jy, 0, 14, 0xfbbf24, 15);
+              this.emitBurst(jx, jy, 0, 12, 0xfbbf24, 15);
               this.cb.onToast?.('SHATTERED! +65', 'gold');
-              this.scene.remove(ob.mesh);
-              this.obstacles.splice(i, 1);
+              this.removeObstacleAt(i);
               continue;
             }
             if (this.jet.invuln <= 0) {
               this.handleDamage();
-              this.scene.remove(ob.mesh);
-              this.obstacles.splice(i, 1);
+              this.removeObstacleAt(i);
               if (this.state === 'gameover') return;
               continue;
             }
@@ -1182,12 +1292,7 @@
       if (ob.kind === 'mine' || ob.kind === 'meteor' || ob.kind === 'missile') {
         return Math.hypot(px - ob.x, py - ob.y) - ob.r;
       }
-      if (ob.kind === 'pillar') {
-        const cx = clamp(px, ob.x - ob.w / 2, ob.x + ob.w / 2);
-        const cy = clamp(py, ob.y - ob.h / 2, ob.y + ob.h / 2);
-        return Math.hypot(px - cx, py - cy);
-      }
-      if (ob.kind === 'storm') {
+      if (ob.kind === 'pillar' || ob.kind === 'storm') {
         const cx = clamp(px, ob.x - ob.w / 2, ob.x + ob.w / 2);
         const cy = clamp(py, ob.y - ob.h / 2, ob.y + ob.h / 2);
         return Math.hypot(px - cx, py - cy);
@@ -1212,7 +1317,7 @@
       this.awardXp(Math.round(14 * mults.xpMult), false);
       this.trackMission('nearMiss', 1);
       window.soundEngine.nearMiss();
-      this.emitBurst(this.jet.x, this.jet.y, 0.5, 8, 0x4cd4e8, 10);
+      this.emitBurst(this.jet.x, this.jet.y, 0.5, 7, 0x4cd4e8, 10);
     }
 
     updateCollectibles(dt, mults) {
@@ -1252,27 +1357,28 @@
             this.awardXp(Math.round(6 * mults.xpMult), false);
             this.trackMission('coins', 1);
             window.soundEngine.coin(this.combo);
-            this.emitBurst(c.x, c.y, 0, 7, 0xf6c453, 9);
+            this.emitBurst(c.x, c.y, 0, 6, 0xf6c453, 9);
           } else if (c.kind === 'xp') {
             const gain = Math.round(42 * mults.xpMult);
             this.awardXp(gain, false);
             this.score += Math.round(60 * this.multiplier);
             window.soundEngine.powerup();
             this.cb.onToast?.(`+${gain} XP`, 'cyan');
-            this.emitBurst(c.x, c.y, 0, 11, 0x4cd4e8, 11);
+            this.emitBurst(c.x, c.y, 0, 9, 0x4cd4e8, 11);
           } else if (c.kind === 'shield') {
             this.jet.shields = Math.min(4, this.jet.shields + 1);
             window.soundEngine.powerup();
             this.cb.onToast?.('+1 AEGIS SHIELD', 'cyan');
-            this.emitBurst(c.x, c.y, 0, 11, 0x4cd4e8, 11);
+            this.emitBurst(c.x, c.y, 0, 9, 0x4cd4e8, 11);
           } else if (c.kind === 'magnet') {
             this.jet.magnetTimer = Math.max(this.jet.magnetTimer, 10);
             window.soundEngine.powerup();
             this.cb.onToast?.('MAGNET 10s', 'emerald');
-            this.emitBurst(c.x, c.y, 0, 11, 0x34d399, 11);
+            this.emitBurst(c.x, c.y, 0, 9, 0x34d399, 11);
           }
           this.scene.remove(c.mesh);
           this.collectibles.splice(i, 1);
+          this.hudAccum = 1; // Instant feedback on pickup
         }
       }
     }
@@ -1295,18 +1401,13 @@
       this.awardXp(Math.round((45 + this.checkpoints * 14) * mults.xpMult), false);
       this.trackMission('checkpoints', 1);
 
-      // Clear close incoming hazards cleanly
       for (let i = this.obstacles.length - 1; i >= 0; i--) {
-        if (this.obstacles[i].z > -55) {
-          this.scene.remove(this.obstacles[i].mesh);
-          if (this.obstacles[i].telegraphLine) this.scene.remove(this.obstacles[i].telegraphLine);
-          this.obstacles.splice(i, 1);
-        }
+        if (this.obstacles[i].z > -55) this.removeObstacleAt(i);
       }
 
       this.triggerFlash('#fde68a', 0.34);
       this.shake = 0.55;
-      this.emitBurst(this.jet.x, this.jet.y, 0, 26, 0xfde68a, 18);
+      this.emitBurst(this.jet.x, this.jet.y, 0, 18, 0xfde68a, 18);
       window.soundEngine.checkpoint();
 
       this.currentRewards = generateCheckpointRewards(
@@ -1373,8 +1474,9 @@
         this.shake = 0.72;
         this.triggerFlash('#4cd4e8', 0.28);
         window.soundEngine.shieldBreak();
-        this.emitBurst(this.jet.x, this.jet.y, 0, 18, 0x4cd4e8, 16);
+        this.emitBurst(this.jet.x, this.jet.y, 0, 14, 0x4cd4e8, 16);
         this.cb.onToast?.('SHIELD ABSORBED HIT', 'cyan');
+        this.hudAccum = 1;
         return;
       }
 
@@ -1382,7 +1484,8 @@
       this.combo = 0;
       this.shake = 0.95;
       this.triggerFlash('#f87171', 0.35);
-      this.emitBurst(this.jet.x, this.jet.y, 0, 24, 0xff6b35, 18);
+      this.emitBurst(this.jet.x, this.jet.y, 0, 18, 0xff6b35, 18);
+      this.hudAccum = 1;
 
       if (this.jet.hull <= 0) {
         window.soundEngine.hit();
@@ -1440,34 +1543,34 @@
     }
 
     emitBurst(x, y, z, count, colorHex, speed = 12) {
-      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
-      const geom = new THREE.OctahedronGeometry(0.28, 0);
       for (let i = 0; i < count; i++) {
-        const mesh = new THREE.Mesh(geom, mat);
-        mesh.position.set(x, y, z);
-        this.scene.add(mesh);
-        this.particles.push({
-          mesh,
-          vx: (Math.random() - 0.5) * speed * 1.4,
-          vy: (Math.random() - 0.5) * speed * 1.4,
-          vz: (Math.random() - 0.5) * speed * 1.2,
-          life: 1,
-        });
+        const slot = this.particlePool[this.particleCursor];
+        this.particleCursor = (this.particleCursor + 1) % this.particlePool.length;
+        slot.active = true;
+        slot.life = 1;
+        slot.vx = (Math.random() - 0.5) * speed * 1.4;
+        slot.vy = (Math.random() - 0.5) * speed * 1.4;
+        slot.vz = (Math.random() - 0.5) * speed * 1.2;
+        slot.mesh.material.color.setHex(colorHex);
+        slot.mesh.position.set(x, y, z);
+        slot.mesh.scale.setScalar(1);
+        slot.mesh.visible = true;
       }
     }
 
     updateParticles(dt) {
-      for (let i = this.particles.length - 1; i >= 0; i--) {
-        const p = this.particles[i];
+      for (const p of this.particlePool) {
+        if (!p.active) continue;
         p.mesh.position.x += p.vx * dt;
         p.mesh.position.y += p.vy * dt;
         p.mesh.position.z += p.vz * dt;
         p.mesh.rotation.x += dt * 6;
-        p.life -= dt * 1.8;
-        p.mesh.scale.setScalar(Math.max(0.05, p.life));
+        p.life -= dt * 1.9;
         if (p.life <= 0) {
-          this.scene.remove(p.mesh);
-          this.particles.splice(i, 1);
+          p.active = false;
+          p.mesh.visible = false;
+        } else {
+          p.mesh.scale.setScalar(p.life);
         }
       }
     }
@@ -1476,22 +1579,22 @@
       const a = BIOMES[this.prevBiomeIdx];
       const b = BIOMES[this.biomeIdx];
 
-      this.terrainMat.color.copy(lerpColorObj(a.midMountain, b.midMountain, t));
-      this.sceneryMat.color.copy(lerpColorObj(a.nearRidge, b.nearRidge, t));
-      this.gridLineMat.color.copy(lerpColorObj(a.obstacleEdge, b.obstacleEdge, t));
-      this.scene.fog.color.copy(lerpColorObj(a.skyBottom, b.skyBottom, t));
-      this.sunDisc.material.color.copy(lerpColorObj(a.sunColor, b.sunColor, t));
-      this.sunHalo.material.color.copy(lerpColorObj(a.sunColor, b.sunColor, t));
-      this.hemiLight.color.copy(lerpColorObj(a.skyBottom, b.skyBottom, t));
-      this.hemiLight.groundColor.copy(lerpColorObj(a.nearRidge, b.nearRidge, t));
-      this.rimLight.color.copy(lerpColorObj(a.obstacleEdge, b.obstacleEdge, t));
+      lerpColorInto(this.terrainMat.color, a.midMountain, b.midMountain, t);
+      lerpColorInto(this.sceneryMat.color, a.nearRidge, b.nearRidge, t);
+      lerpColorInto(this.gridLineMat.color, a.obstacleEdge, b.obstacleEdge, t);
+      lerpColorInto(this.scene.fog.color, a.skyBottom, b.skyBottom, t);
+      lerpColorInto(this.sunDisc.material.color, a.sunColor, b.sunColor, t);
+      lerpColorInto(this.sunHalo.material.color, a.sunColor, b.sunColor, t);
+      lerpColorInto(this.hemiLight.color, a.skyBottom, b.skyBottom, t);
+      lerpColorInto(this.hemiLight.groundColor, a.nearRidge, b.nearRidge, t);
+      lerpColorInto(this.rimLight.color, a.obstacleEdge, b.obstacleEdge, t);
 
       this.starMat.opacity = lerp(a.stars, b.stars, t);
       this.auroraMat.opacity = lerp(a.aurora ? 0.34 : 0, b.aurora ? 0.34 : 0, t);
       this.cloudMat.opacity = lerp(a.stars > 0.7 ? 0.25 : 0.72, b.stars > 0.7 ? 0.25 : 0.72, t);
       this.weatherMat.opacity = b.weather === 'rain' ? 0.55 : b.weather === 'snow' ? 0.75 : b.weather === 'dust' || b.weather === 'space' ? 0.48 : 0;
 
-      if (forceSky || this.time - this.lastSkyUpdate > 0.08) {
+      if (forceSky || this.time - this.lastSkyUpdate > 0.1) {
         this.lastSkyUpdate = this.time;
         updateSkyCanvas(
           this.skyCanvas,
@@ -1535,6 +1638,7 @@
     }
 
     renderScene() {
+      if (!this.renderer || this.contextLost) return;
       this.renderer.render(this.scene, this.camera);
     }
   }

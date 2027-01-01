@@ -1,11 +1,151 @@
 /**
- * Procedural Three.js 3D model builders for JET.
- * Creates all 7 distinct unlockable jet meshes, glowing thruster cones,
- * sky dome gradient helper, 3D obstacles, collectibles, and checkpoint portal.
+ * Procedural Three.js 3D model builders for JET with shared GPU resource caching
+ * and safe disposal helpers to prevent memory leaks and minimize draw/allocation overhead.
  */
 (function () {
   function hexInt(hex) {
     return parseInt(hex.replace('#', ''), 16);
+  }
+
+  // Lazily initialized shared geometries & materials (never disposed per-entity).
+  let shared = null;
+
+  function getShared() {
+    if (shared) return shared;
+    shared = {
+      // Collectibles
+      coinGeo: new THREE.CylinderGeometry(0.68, 0.68, 0.18, 12).rotateX(Math.PI / 2),
+      coinMat: new THREE.MeshStandardMaterial({
+        color: 0xf6c453,
+        emissive: 0xd97706,
+        emissiveIntensity: 0.42,
+        metalness: 0.72,
+        roughness: 0.22,
+      }),
+      xpGeo: new THREE.OctahedronGeometry(0.75, 0),
+      xpMat: new THREE.MeshStandardMaterial({
+        color: 0x4cd4e8,
+        emissive: 0x0ea5e9,
+        emissiveIntensity: 0.7,
+        metalness: 0.3,
+        roughness: 0.18,
+      }),
+      shieldOuterGeo: new THREE.TorusGeometry(0.72, 0.11, 8, 16),
+      shieldOuterMat: new THREE.MeshBasicMaterial({ color: 0x4cd4e8 }),
+      shieldInnerGeo: new THREE.SphereGeometry(0.45, 10, 8),
+      shieldInnerMat: new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.75 }),
+      magnetRingGeo: new THREE.TorusGeometry(0.72, 0.14, 8, 16),
+      magnetRingMat: new THREE.MeshBasicMaterial({ color: 0x34d399 }),
+      magnetCoreGeo: new THREE.OctahedronGeometry(0.36, 0),
+      magnetCoreMat: new THREE.MeshBasicMaterial({ color: 0xa7f3d0 }),
+
+      // Obstacle shared primitives
+      unitBoxGeo: new THREE.BoxGeometry(1, 1, 1),
+      mineCoreGeo: new THREE.IcosahedronGeometry(1, 1),
+      mineSpikeGeo: new THREE.ConeGeometry(0.22, 0.65, 6),
+      mineEyeGeo: new THREE.SphereGeometry(0.42, 8, 8),
+      mineEyeMat: new THREE.MeshBasicMaterial({ color: 0xf87171 }),
+
+      missileBodyGeo: new THREE.CylinderGeometry(0.32, 0.36, 2.5, 10).rotateX(Math.PI / 2),
+      missileBodyMat: new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6, roughness: 0.25 }),
+      missileHeadGeo: new THREE.ConeGeometry(0.34, 0.85, 10).rotateX(Math.PI / 2),
+      missileHeadMat: new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.45 }),
+      missileExhaustGeo: new THREE.ConeGeometry(0.28, 1.5, 8).rotateX(-Math.PI / 2),
+      missileExhaustMat: new THREE.MeshBasicMaterial({ color: 0xff6b35, transparent: true, opacity: 0.85 }),
+
+      stormPuffGeo: new THREE.DodecahedronGeometry(1, 0),
+      stormMat: new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.95, metalness: 0.05 }),
+      stormBoltMat: new THREE.MeshBasicMaterial({ color: 0xfde047 }),
+
+      meteorRockGeo: new THREE.DodecahedronGeometry(1, 0),
+      meteorRockMat: new THREE.MeshStandardMaterial({
+        color: 0x334155,
+        emissive: 0x9a3412,
+        emissiveIntensity: 0.45,
+        roughness: 0.85,
+      }),
+      meteorGlowGeo: new THREE.ConeGeometry(0.92, 3.8, 8).rotateX(-Math.PI / 2),
+      meteorGlowMat: new THREE.MeshBasicMaterial({
+        color: 0xfb923c,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+
+      laserBeamMat: new THREE.MeshBasicMaterial({ color: 0xf87171 }),
+      laserCoreMat: new THREE.MeshBasicMaterial({ color: 0xfecaca }),
+      laserFieldMat: new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.32 }),
+
+      portalRingGeo: new THREE.TorusGeometry(11.5, 0.38, 10, 40),
+      portalRingMat: new THREE.MeshBasicMaterial({ color: 0xfde68a }),
+      portalHaloGeo: new THREE.TorusGeometry(12.2, 1.15, 8, 40),
+      portalHaloMat: new THREE.MeshBasicMaterial({
+        color: 0xf6c453,
+        transparent: true,
+        opacity: 0.35,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }),
+      portalPylonMat: new THREE.MeshStandardMaterial({
+        color: 0x1e293b,
+        emissive: 0xf6c453,
+        emissiveIntensity: 0.35,
+      }),
+
+      // Cached biome material pairs (keyed by `${mainHex}_${edgeHex}`)
+      biomeMats: new Map(),
+    };
+    return shared;
+  }
+
+  function getBiomeObsMats(mainHex, edgeHex) {
+    const s = getShared();
+    const key = `${mainHex}_${edgeHex}`;
+    let pair = s.biomeMats.get(key);
+    if (!pair) {
+      pair = {
+        mainMat: new THREE.MeshStandardMaterial({
+          color: mainHex,
+          roughness: 0.55,
+          metalness: 0.35,
+        }),
+        edgeMat: new THREE.MeshStandardMaterial({
+          color: edgeHex,
+          emissive: edgeHex,
+          emissiveIntensity: 0.85,
+          roughness: 0.25,
+          metalness: 0.2,
+        }),
+      };
+      s.biomeMats.set(key, pair);
+    }
+    return pair;
+  }
+
+  /**
+   * Recursively dispose non-shared geometries and materials attached to a Three.js object.
+   */
+  function disposeObject(root) {
+    if (!root) return;
+    root.traverse((obj) => {
+      if (obj.geometry && !obj.userData.sharedGeo && typeof obj.geometry.dispose === 'function') {
+        obj.geometry.dispose();
+      }
+      if (obj.material && !obj.userData.sharedMat) {
+        if (Array.isArray(obj.material)) {
+          obj.material.forEach((m) => m && typeof m.dispose === 'function' && m.dispose());
+        } else if (typeof obj.material.dispose === 'function') {
+          obj.material.dispose();
+        }
+      }
+    });
+  }
+
+  function markShared(mesh, geo = true, mat = true) {
+    mesh.userData.sharedGeo = geo;
+    mesh.userData.sharedMat = mat;
+    return mesh;
   }
 
   function makeWingGeometry(points, depth = 0.14) {
@@ -29,7 +169,6 @@
 
   /**
    * Build a detailed 3D jet pointing down -Z (away from chase camera).
-   * Returns { group, flames, shieldMesh, update(time, boosting, shielded) }.
    */
   function createJetMesh(jet, opts = {}) {
     const group = new THREE.Group();
@@ -63,102 +202,51 @@
       roughness: 0.35,
     });
 
-    // Nose length varies by jet model
     const isNeedle = jet.shape === 'needle';
     const isApex = jet.shape === 'apex';
     const bodyLen = isNeedle ? 3.5 : isApex ? 3.1 : 2.75;
 
-    // Main fuselage (cylinder tapered + pointed nose cone)
-    const fuseGeom = new THREE.CylinderGeometry(0.28, 0.38, bodyLen, 14);
+    const fuseGeom = new THREE.CylinderGeometry(0.28, 0.38, bodyLen, 12);
     fuseGeom.rotateX(Math.PI / 2);
-    const fuse = new THREE.Mesh(fuseGeom, bodyMat);
-    group.add(fuse);
+    group.add(new THREE.Mesh(fuseGeom, bodyMat));
 
-    const noseGeom = new THREE.ConeGeometry(0.28, isNeedle ? 1.65 : 1.15, 14);
+    const noseGeom = new THREE.ConeGeometry(0.28, isNeedle ? 1.65 : 1.15, 12);
     noseGeom.rotateX(-Math.PI / 2);
     const nose = new THREE.Mesh(noseGeom, bodyMat);
     nose.position.z = -(bodyLen / 2 + (isNeedle ? 0.82 : 0.56));
     group.add(nose);
 
-    // Subtle colored nose stripe
-    const stripeGeom = new THREE.BoxGeometry(0.14, 0.08, bodyLen * 0.92);
-    const stripe = new THREE.Mesh(stripeGeom, trimMat);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, bodyLen * 0.92), trimMat);
     stripe.position.set(0, 0.33, -0.1);
     group.add(stripe);
 
-    // Cockpit canopy
-    const canopyGeom = new THREE.SphereGeometry(0.25, 14, 10);
+    const canopyGeom = new THREE.SphereGeometry(0.25, 12, 8);
     canopyGeom.scale(0.9, 0.72, isNeedle ? 2.6 : 2.1);
     const canopy = new THREE.Mesh(canopyGeom, canopyMat);
     canopy.position.set(0, 0.28, isNeedle ? -0.85 : -0.62);
     group.add(canopy);
 
-    // Wing silhouettes by shape (in XZ plane, -Z is forward)
-    // Note: rotateX(-PI/2) maps shape (x, y) -> (x, 0, -y) so +y is forward (-Z)
     let leftWingPts;
     if (jet.shape === 'delta') {
-      leftWingPts = [
-        [0.24, 0.75],
-        [2.25, -1.05],
-        [2.05, -1.35],
-        [0.24, -1.2],
-      ];
+      leftWingPts = [[0.24, 0.75], [2.25, -1.05], [2.05, -1.35], [0.24, -1.2]];
     } else if (jet.shape === 'forward') {
-      leftWingPts = [
-        [0.24, 0.15],
-        [2.1, 1.05],
-        [2.25, 0.55],
-        [0.24, -0.85],
-      ];
+      leftWingPts = [[0.24, 0.15], [2.1, 1.05], [2.25, 0.55], [0.24, -0.85]];
     } else if (jet.shape === 'needle') {
-      leftWingPts = [
-        [0.24, 1.15],
-        [1.15, -0.35],
-        [1.85, -1.3],
-        [1.65, -1.55],
-        [0.24, -1.35],
-      ];
+      leftWingPts = [[0.24, 1.15], [1.15, -0.35], [1.85, -1.3], [1.65, -1.55], [0.24, -1.35]];
     } else if (jet.shape === 'twin') {
-      leftWingPts = [
-        [0.24, 0.55],
-        [2.15, -0.55],
-        [1.85, -1.2],
-        [0.24, -1.05],
-      ];
+      leftWingPts = [[0.24, 0.55], [2.15, -0.55], [1.85, -1.2], [0.24, -1.05]];
     } else if (jet.shape === 'apex') {
-      leftWingPts = [
-        [0.26, 0.9],
-        [2.45, -0.5],
-        [2.25, -1.2],
-        [0.26, -1.15],
-      ];
+      leftWingPts = [[0.26, 0.9], [2.45, -0.5], [2.25, -1.2], [0.26, -1.15]];
     } else if (jet.shape === 'swept') {
-      leftWingPts = [
-        [0.24, 0.35],
-        [2.1, -0.7],
-        [1.88, -1.12],
-        [0.24, -0.68],
-      ];
+      leftWingPts = [[0.24, 0.35], [2.1, -0.7], [1.88, -1.12], [0.24, -0.68]];
     } else {
-      // classic
-      leftWingPts = [
-        [0.24, 0.45],
-        [1.95, -0.35],
-        [1.8, -0.85],
-        [0.24, -0.65],
-      ];
+      leftWingPts = [[0.24, 0.45], [1.95, -0.35], [1.8, -0.85], [0.24, -0.65]];
     }
 
-    const rightWingGeom = makeWingGeometry(leftWingPts, 0.11);
-    const rightWing = new THREE.Mesh(rightWingGeom, accentMat);
-    group.add(rightWing);
+    const wingGeoR = makeWingGeometry(leftWingPts, 0.11);
+    const wingGeoL = makeWingGeometry(leftWingPts.map(([x, y]) => [-x, y]).reverse(), 0.11);
+    group.add(new THREE.Mesh(wingGeoR, accentMat), new THREE.Mesh(wingGeoL, accentMat));
 
-    const mirrorPts = leftWingPts.map(([x, y]) => [-x, y]).reverse();
-    const leftWingGeom = makeWingGeometry(mirrorPts, 0.11);
-    const leftWing = new THREE.Mesh(leftWingGeom, accentMat);
-    group.add(leftWing);
-
-    // Wingtip glowing accents
     const tipZ = jet.shape === 'forward' ? -0.8 : jet.shape === 'delta' ? 1.15 : jet.shape === 'needle' ? 1.38 : 0.72;
     const tipX = jet.shape === 'apex' ? 2.38 : jet.shape === 'needle' ? 1.78 : jet.shape === 'delta' ? 2.18 : 1.96;
     const tipGeom = new THREE.BoxGeometry(0.12, 0.08, 0.42);
@@ -168,37 +256,29 @@
       group.add(tip);
     });
 
-    // Canards for Apex / Needle
     if (jet.shape === 'apex' || jet.shape === 'needle') {
       const cPts = [[0.2, 0.32], [0.85, -0.15], [0.75, -0.32], [0.2, -0.2]];
       const cR = new THREE.Mesh(makeWingGeometry(cPts, 0.06), trimMat);
       cR.position.z = -1.25;
-      group.add(cR);
       const cL = new THREE.Mesh(makeWingGeometry(cPts.map(([x, y]) => [-x, y]).reverse(), 0.06), trimMat);
       cL.position.z = -1.25;
-      group.add(cL);
+      group.add(cR, cL);
     }
 
-    // Horizontal tail stabilizers
     const stPts = [[0.18, 0.15], [0.95, -0.45], [0.82, -0.68], [0.18, -0.5]];
     const tailR = new THREE.Mesh(makeWingGeometry(stPts, 0.08), accentMat);
     tailR.position.z = bodyLen / 2 - 0.3;
-    group.add(tailR);
     const tailL = new THREE.Mesh(makeWingGeometry(stPts.map(([x, y]) => [-x, y]).reverse(), 0.08), accentMat);
     tailL.position.z = bodyLen / 2 - 0.3;
-    group.add(tailL);
+    group.add(tailR, tailL);
 
-    // Vertical tail fin(s)
     const finShape = new THREE.Shape();
     finShape.moveTo(0, 0);
     finShape.lineTo(0.85, 0);
     finShape.lineTo(0.32, 0.92);
     finShape.lineTo(-0.15, 0.92);
     finShape.closePath();
-    const finGeom = new THREE.ExtrudeGeometry(finShape, {
-      depth: 0.07,
-      bevelEnabled: false,
-    });
+    const finGeom = new THREE.ExtrudeGeometry(finShape, { depth: 0.07, bevelEnabled: false });
     finGeom.rotateY(-Math.PI / 2);
     finGeom.translate(0.035, 0, -0.3);
 
@@ -215,20 +295,20 @@
       group.add(fin);
     }
 
-    // Engine nozzle(s) + animated afterburner flames
     const flames = [];
+    const baseFlameColor = hexInt(jet.flame);
     const nozzleOffsets = jet.shape === 'twin' || jet.shape === 'apex' ? [-0.28, 0.28] : [0];
     const nozzleZ = bodyLen / 2 + 0.06;
 
     nozzleOffsets.forEach((nx) => {
-      const nozGeom = new THREE.CylinderGeometry(0.18, 0.24, 0.34, 12);
+      const nozGeom = new THREE.CylinderGeometry(0.18, 0.24, 0.34, 10);
       nozGeom.rotateX(Math.PI / 2);
       const noz = new THREE.Mesh(nozGeom, engineMat);
       noz.position.set(nx, -0.02, nozzleZ);
       group.add(noz);
 
       const outerMat = new THREE.MeshBasicMaterial({
-        color: hexInt(jet.flame),
+        color: baseFlameColor,
         transparent: true,
         opacity: 0.85,
         depthWrite: false,
@@ -245,7 +325,7 @@
       const flameGroup = new THREE.Group();
       flameGroup.position.set(nx, -0.02, nozzleZ + 0.16);
 
-      const outerCone = new THREE.ConeGeometry(0.2, 1.55, 10);
+      const outerCone = new THREE.ConeGeometry(0.2, 1.55, 8);
       outerCone.rotateX(Math.PI / 2);
       outerCone.translate(0, 0, 0.775);
       flameGroup.add(new THREE.Mesh(outerCone, outerMat));
@@ -256,17 +336,15 @@
       flameGroup.add(new THREE.Mesh(innerCone, innerMat));
 
       group.add(flameGroup);
-      flames.push({ group: flameGroup, outerMat });
+      flames.push({ group: flameGroup, outerMat, isBoostColor: false });
     });
 
-    // Optional shield energy dome
-    const shieldGeom = new THREE.SphereGeometry(2.6, 20, 14);
+    const shieldGeom = new THREE.SphereGeometry(2.6, 18, 12);
     shieldGeom.scale(1.06, 0.56, 1.12);
     const shieldMat = new THREE.MeshBasicMaterial({
       color: 0x4cd4e8,
       transparent: true,
       opacity: 0.18,
-      wireframe: false,
       depthWrite: false,
       side: THREE.DoubleSide,
     });
@@ -275,7 +353,7 @@
     group.add(shieldMesh);
 
     const shieldRing = new THREE.Mesh(
-      new THREE.TorusGeometry(2.45, 0.04, 8, 28),
+      new THREE.TorusGeometry(2.45, 0.04, 8, 24),
       new THREE.MeshBasicMaterial({ color: 0x7dd3fc, transparent: true, opacity: 0.55 })
     );
     shieldRing.rotation.x = Math.PI / 2;
@@ -286,24 +364,30 @@
       flames,
       shieldMesh,
       update(time, boosting, shielded) {
-        const flick = 0.86 + Math.sin(time * 52) * 0.14 + Math.random() * 0.12;
-        const lenScale = (boosting ? 2.15 : 1.0) * flick;
+        const flick = 0.88 + Math.sin(time * 52) * 0.12 + Math.random() * 0.08;
+        const lenScale = (boosting ? 2.1 : 1.0) * flick;
+        const xyScale = boosting ? 1.32 : 0.95;
         for (const f of flames) {
-          f.group.scale.set(boosting ? 1.35 : 0.95, boosting ? 1.35 : 0.95, lenScale);
-          f.outerMat.color.setHex(boosting ? 0xfbbf24 : hexInt(jet.flame));
+          f.group.scale.set(xyScale, xyScale, lenScale);
+          if (f.isBoostColor !== boosting) {
+            f.isBoostColor = boosting;
+            f.outerMat.color.setHex(boosting ? 0xfbbf24 : baseFlameColor);
+          }
         }
-        shieldMesh.visible = Boolean(shielded);
+        if (shieldMesh.visible !== Boolean(shielded)) {
+          shieldMesh.visible = Boolean(shielded);
+        }
         if (shielded) {
           shieldMesh.rotation.y = time * 1.4;
           shieldMat.opacity = 0.14 + Math.sin(time * 6) * 0.04;
         }
       },
+      dispose() {
+        disposeObject(group);
+      },
     };
   }
 
-  /**
-   * Generate a smooth vertical gradient canvas texture for the 3D sky dome.
-   */
   function updateSkyCanvas(canvas, top, mid, bottom) {
     const ctx = canvas.getContext('2d');
     const g = ctx.createLinearGradient(0, 0, 0, canvas.height);
@@ -315,49 +399,42 @@
   }
 
   /**
-   * Build 3D obstacle meshes matching the 6 obstacle types.
+   * Build 3D obstacle meshes reusing shared geometries & cached biome materials.
    */
   function createObstacleMesh(kind, cfg, mainHex, edgeHex) {
+    const s = getShared();
+    const { mainMat, edgeMat } = getBiomeObsMats(mainHex, edgeHex);
     const group = new THREE.Group();
-    const mainMat = new THREE.MeshStandardMaterial({
-      color: mainHex,
-      roughness: 0.55,
-      metalness: 0.35,
-    });
-    const edgeMat = new THREE.MeshStandardMaterial({
-      color: edgeHex,
-      emissive: edgeHex,
-      emissiveIntensity: 0.85,
-      roughness: 0.25,
-      metalness: 0.2,
-    });
 
     if (kind === 'pillar') {
       const { w, h } = cfg;
-      const body = new THREE.Mesh(new THREE.BoxGeometry(w, h, w), mainMat);
+      const body = markShared(new THREE.Mesh(s.unitBoxGeo, mainMat));
+      body.scale.set(w, h, w);
       group.add(body);
 
-      const cap = new THREE.Mesh(new THREE.BoxGeometry(w + 0.34, 0.34, w + 0.34), edgeMat);
+      const cap = markShared(new THREE.Mesh(s.unitBoxGeo, edgeMat));
+      cap.scale.set(w + 0.34, 0.34, w + 0.34);
       cap.position.y = cfg.fromTop ? -h / 2 + 0.17 : h / 2 - 0.17;
       group.add(cap);
 
-      // Vertical beacon strip facing the player
-      const strip = new THREE.Mesh(new THREE.BoxGeometry(0.18, h * 0.92, 0.12), edgeMat);
+      const strip = markShared(new THREE.Mesh(s.unitBoxGeo, edgeMat));
+      strip.scale.set(0.18, h * 0.92, 0.12);
       strip.position.z = w / 2 + 0.04;
       group.add(strip);
     } else if (kind === 'mine') {
       const r = cfg.r;
-      const core = new THREE.Mesh(new THREE.IcosahedronGeometry(r, 1), mainMat);
+      const core = markShared(new THREE.Mesh(s.mineCoreGeo, mainMat));
+      core.scale.setScalar(r);
       group.add(core);
 
-      const spikeGeom = new THREE.ConeGeometry(r * 0.22, r * 0.65, 6);
       const dirs = [
         [1, 0, 0], [-1, 0, 0],
         [0, 1, 0], [0, -1, 0],
         [0, 0, 1], [0, 0, -1],
       ];
       dirs.forEach(([dx, dy, dz]) => {
-        const sp = new THREE.Mesh(spikeGeom, edgeMat);
+        const sp = markShared(new THREE.Mesh(s.mineSpikeGeo, edgeMat));
+        sp.scale.setScalar(r);
         sp.position.set(dx * r * 1.15, dy * r * 1.15, dz * r * 1.15);
         if (dx !== 0) sp.rotation.z = dx > 0 ? -Math.PI / 2 : Math.PI / 2;
         else if (dz !== 0) sp.rotation.x = dz > 0 ? Math.PI / 2 : -Math.PI / 2;
@@ -365,109 +442,79 @@
         group.add(sp);
       });
 
-      const eye = new THREE.Mesh(
-        new THREE.SphereGeometry(r * 0.42, 10, 10),
-        new THREE.MeshBasicMaterial({ color: 0xf87171 })
-      );
+      const eye = markShared(new THREE.Mesh(s.mineEyeGeo, s.mineEyeMat));
+      eye.scale.setScalar(r);
       eye.position.z = r * 0.72;
       group.add(eye);
     } else if (kind === 'laser') {
-      // Twin vertical emitter pylons on either side with horizontal glowing beam bars
-      // leaving a generous gap centered at cfg.gapCenter (horizontal or vertical)
-      const beamMat = new THREE.MeshBasicMaterial({ color: 0xf87171 });
-      const coreMat = new THREE.MeshBasicMaterial({ color: 0xfecaca });
       const span = 27;
-
       if (cfg.orientation === 'vertical') {
-        // Two walls left & right leaving vertical corridor centered at gapCenter X
         const leftEnd = cfg.gapCenter - cfg.gapSize / 2;
         const rightStart = cfg.gapCenter + cfg.gapSize / 2;
-        const lW = Math.max(0.5, leftEnd - -span / 2);
+        const lW = Math.max(0.5, leftEnd + span / 2);
         const rW = Math.max(0.5, span / 2 - rightStart);
 
-        const wallL = new THREE.Mesh(new THREE.BoxGeometry(lW, 13.5, 0.7), new THREE.MeshBasicMaterial({
-          color: 0xef4444, transparent: true, opacity: 0.34,
-        }));
+        const wallL = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserFieldMat));
+        wallL.scale.set(lW, 13.5, 0.7);
         wallL.position.set(-span / 2 + lW / 2, 7.0, 0);
         group.add(wallL);
 
-        const wallR = new THREE.Mesh(new THREE.BoxGeometry(rW, 13.5, 0.7), new THREE.MeshBasicMaterial({
-          color: 0xef4444, transparent: true, opacity: 0.34,
-        }));
+        const wallR = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserFieldMat));
+        wallR.scale.set(rW, 13.5, 0.7);
         wallR.position.set(rightStart + rW / 2, 7.0, 0);
         group.add(wallR);
 
-        // Bright emitter posts framing the safe corridor
         [leftEnd, rightStart].forEach((px) => {
-          const post = new THREE.Mesh(new THREE.BoxGeometry(0.45, 13.8, 0.9), beamMat);
+          const post = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserBeamMat));
+          post.scale.set(0.45, 13.8, 0.9);
           post.position.set(px, 7.0, 0);
           group.add(post);
         });
       } else {
-        // Horizontal laser barrier blocking bottom or top leaving open altitude band
         const lowerTop = cfg.gapCenter - cfg.gapSize / 2;
         const upperBot = cfg.gapCenter + cfg.gapSize / 2;
 
         if (lowerTop > 0.6) {
-          const bH = lowerTop;
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 0.45, 0.45), beamMat);
+          const beam = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserBeamMat));
+          beam.scale.set(span, 0.45, 0.45);
           beam.position.set(0, lowerTop, 0);
-          group.add(beam);
-          const field = new THREE.Mesh(new THREE.BoxGeometry(span, bH, 0.25), new THREE.MeshBasicMaterial({
-            color: 0xef4444, transparent: true, opacity: 0.32,
-          }));
-          field.position.set(0, bH / 2, 0);
-          group.add(field);
-          const core = new THREE.Mesh(new THREE.BoxGeometry(span, 0.16, 0.5), coreMat);
+          const field = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserFieldMat));
+          field.scale.set(span, lowerTop, 0.25);
+          field.position.set(0, lowerTop / 2, 0);
+          const core = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserCoreMat));
+          core.scale.set(span, 0.16, 0.5);
           core.position.set(0, lowerTop, 0);
-          group.add(core);
+          group.add(beam, field, core);
         }
         if (upperBot < 13.4) {
           const uH = 14 - upperBot;
-          const beam = new THREE.Mesh(new THREE.BoxGeometry(span, 0.45, 0.45), beamMat);
+          const beam = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserBeamMat));
+          beam.scale.set(span, 0.45, 0.45);
           beam.position.set(0, upperBot, 0);
-          group.add(beam);
-          const field = new THREE.Mesh(new THREE.BoxGeometry(span, uH, 0.25), new THREE.MeshBasicMaterial({
-            color: 0xef4444, transparent: true, opacity: 0.32,
-          }));
+          const field = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserFieldMat));
+          field.scale.set(span, uH, 0.25);
           field.position.set(0, upperBot + uH / 2, 0);
-          group.add(field);
-          const core = new THREE.Mesh(new THREE.BoxGeometry(span, 0.16, 0.5), coreMat);
+          const core = markShared(new THREE.Mesh(s.unitBoxGeo, s.laserCoreMat));
+          core.scale.set(span, 0.16, 0.5);
           core.position.set(0, upperBot, 0);
-          group.add(core);
+          group.add(beam, field, core);
         }
       }
 
-      // Side pylon frames
       [-span / 2, span / 2].forEach((sx) => {
-        const pylon = new THREE.Mesh(new THREE.BoxGeometry(0.9, 15, 0.9), mainMat);
+        const pylon = markShared(new THREE.Mesh(s.unitBoxGeo, mainMat));
+        pylon.scale.set(0.9, 15, 0.9);
         pylon.position.set(sx, 7, 0);
         group.add(pylon);
       });
     } else if (kind === 'missile') {
-      const body = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.32, 0.36, 2.5, 10).rotateX(Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.6, roughness: 0.25 })
-      );
-      group.add(body);
-      const warhead = new THREE.Mesh(
-        new THREE.ConeGeometry(0.34, 0.85, 10).rotateX(Math.PI / 2),
-        new THREE.MeshStandardMaterial({ color: 0xef4444, emissive: 0xef4444, emissiveIntensity: 0.45 })
-      );
+      const body = markShared(new THREE.Mesh(s.missileBodyGeo, s.missileBodyMat));
+      const warhead = markShared(new THREE.Mesh(s.missileHeadGeo, s.missileHeadMat));
       warhead.position.z = 1.65;
-      group.add(warhead);
-      const exhaust = new THREE.Mesh(
-        new THREE.ConeGeometry(0.28, 1.5, 8).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({ color: 0xff6b35, transparent: true, opacity: 0.85 })
-      );
+      const exhaust = markShared(new THREE.Mesh(s.missileExhaustGeo, s.missileExhaustMat));
       exhaust.position.z = -1.95;
-      group.add(exhaust);
+      group.add(body, warhead, exhaust);
     } else if (kind === 'storm') {
-      const cloudMat = new THREE.MeshStandardMaterial({
-        color: 0x1e293b,
-        roughness: 0.95,
-        metalness: 0.05,
-      });
       const puffs = [
         [0, 0.3, 0, 1.65],
         [-1.35, -0.1, 0.15, 1.25],
@@ -476,41 +523,25 @@
         [0.65, 0.62, 0.2, 1.1],
       ];
       puffs.forEach(([px, py, pz, pr]) => {
-        const m = new THREE.Mesh(new THREE.DodecahedronGeometry(pr, 0), cloudMat);
+        const m = markShared(new THREE.Mesh(s.stormPuffGeo, s.stormMat));
         m.position.set(px, py, pz);
+        m.scale.setScalar(pr);
         group.add(m);
       });
-      // Lightning bolt accent
-      const boltMat = new THREE.MeshBasicMaterial({ color: 0xfde047 });
-      const bolt = new THREE.Mesh(new THREE.BoxGeometry(0.18, 2.6, 0.18), boltMat);
+      const bolt = markShared(new THREE.Mesh(s.unitBoxGeo, s.stormBoltMat));
+      bolt.scale.set(0.18, 2.6, 0.18);
       bolt.position.set(0, -1.65, 0.4);
       bolt.rotation.z = 0.22;
       group.add(bolt);
       group.userData.bolt = bolt;
     } else if (kind === 'meteor') {
       const r = cfg.r;
-      const rock = new THREE.Mesh(
-        new THREE.DodecahedronGeometry(r, 0),
-        new THREE.MeshStandardMaterial({
-          color: 0x334155,
-          emissive: 0x9a3412,
-          emissiveIntensity: 0.45,
-          roughness: 0.85,
-        })
-      );
-      group.add(rock);
-      const glow = new THREE.Mesh(
-        new THREE.ConeGeometry(r * 0.92, r * 3.8, 10).rotateX(-Math.PI / 2),
-        new THREE.MeshBasicMaterial({
-          color: 0xfb923c,
-          transparent: true,
-          opacity: 0.45,
-          blending: THREE.AdditiveBlending,
-          depthWrite: false,
-        })
-      );
+      const rock = markShared(new THREE.Mesh(s.meteorRockGeo, s.meteorRockMat));
+      rock.scale.setScalar(r);
+      const glow = markShared(new THREE.Mesh(s.meteorGlowGeo, s.meteorGlowMat));
+      glow.scale.setScalar(r);
       glow.position.z = -r * 2.1;
-      group.add(glow);
+      group.add(rock, glow);
       group.userData.rock = rock;
     }
 
@@ -518,85 +549,47 @@
   }
 
   /**
-   * Build 3D collectible meshes.
+   * Build 3D collectible meshes reusing shared geometries & materials.
    */
   function createCollectibleMesh(kind) {
+    const s = getShared();
     const group = new THREE.Group();
     if (kind === 'coin') {
-      const m = new THREE.Mesh(
-        new THREE.CylinderGeometry(0.68, 0.68, 0.18, 16).rotateX(Math.PI / 2),
-        new THREE.MeshStandardMaterial({
-          color: 0xf6c453,
-          emissive: 0xd97706,
-          emissiveIntensity: 0.42,
-          metalness: 0.72,
-          roughness: 0.22,
-        })
-      );
-      group.add(m);
+      group.add(markShared(new THREE.Mesh(s.coinGeo, s.coinMat)));
     } else if (kind === 'xp') {
-      const m = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.75, 0),
-        new THREE.MeshStandardMaterial({
-          color: 0x4cd4e8,
-          emissive: 0x0ea5e9,
-          emissiveIntensity: 0.7,
-          metalness: 0.3,
-          roughness: 0.18,
-        })
-      );
-      group.add(m);
+      group.add(markShared(new THREE.Mesh(s.xpGeo, s.xpMat)));
     } else if (kind === 'shield') {
-      const outer = new THREE.Mesh(
-        new THREE.TorusGeometry(0.72, 0.11, 10, 20),
-        new THREE.MeshBasicMaterial({ color: 0x4cd4e8 })
+      group.add(
+        markShared(new THREE.Mesh(s.shieldOuterGeo, s.shieldOuterMat)),
+        markShared(new THREE.Mesh(s.shieldInnerGeo, s.shieldInnerMat))
       );
-      const inner = new THREE.Mesh(
-        new THREE.SphereGeometry(0.45, 12, 10),
-        new THREE.MeshBasicMaterial({ color: 0xbae6fd, transparent: true, opacity: 0.75 })
-      );
-      group.add(outer, inner);
     } else if (kind === 'magnet') {
-      const ring = new THREE.Mesh(
-        new THREE.TorusGeometry(0.72, 0.14, 10, 20),
-        new THREE.MeshBasicMaterial({ color: 0x34d399 })
+      group.add(
+        markShared(new THREE.Mesh(s.magnetRingGeo, s.magnetRingMat)),
+        markShared(new THREE.Mesh(s.magnetCoreGeo, s.magnetCoreMat))
       );
-      const core = new THREE.Mesh(
-        new THREE.OctahedronGeometry(0.36, 0),
-        new THREE.MeshBasicMaterial({ color: 0xa7f3d0 })
-      );
-      group.add(ring, core);
     }
     return group;
   }
 
   /**
-   * Build the huge glowing 3D checkpoint portal gate spanning the sky corridor.
+   * Build the golden 3D checkpoint portal reusing shared geometry/material.
    */
   function createCheckpointPortal() {
+    const s = getShared();
     const group = new THREE.Group();
-    const ringMat = new THREE.MeshBasicMaterial({ color: 0xfde68a });
-    const glowMat = new THREE.MeshBasicMaterial({
-      color: 0xf6c453,
-      transparent: true,
-      opacity: 0.35,
-      blending: THREE.AdditiveBlending,
-      depthWrite: false,
-    });
 
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(11.5, 0.38, 12, 48), ringMat);
+    const ring = markShared(new THREE.Mesh(s.portalRingGeo, s.portalRingMat));
     ring.position.y = 7.2;
     group.add(ring);
 
-    const halo = new THREE.Mesh(new THREE.TorusGeometry(12.2, 1.15, 10, 48), glowMat);
+    const halo = markShared(new THREE.Mesh(s.portalHaloGeo, s.portalHaloMat));
     halo.position.y = 7.2;
     group.add(halo);
 
     [-11.8, 11.8].forEach((px) => {
-      const pylon = new THREE.Mesh(
-        new THREE.BoxGeometry(0.95, 20, 0.95),
-        new THREE.MeshStandardMaterial({ color: 0x1e293b, emissive: 0xf6c453, emissiveIntensity: 0.35 })
-      );
+      const pylon = markShared(new THREE.Mesh(s.unitBoxGeo, s.portalPylonMat));
+      pylon.scale.set(0.95, 20, 0.95);
       pylon.position.set(px, 8.5, 0);
       group.add(pylon);
     });
@@ -611,5 +604,6 @@
     createObstacleMesh,
     createCollectibleMesh,
     createCheckpointPortal,
+    disposeObject,
   };
 })();
