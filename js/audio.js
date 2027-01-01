@@ -138,6 +138,42 @@ class SoundEngine {
       this.playTone(n, n * 1.02, 0.24, 'triangle', 0.22, idx * 0.055);
     });
   }
+
+  fire() {
+    this.unlock();
+    this.playTone(980, 260, 0.09, 'sawtooth', 0.16);
+    this.playTone(460, 140, 0.08, 'triangle', 0.18, 0.01);
+  }
+
+  explode() {
+    this.unlock();
+    this.playNoise(0.28, 1200, 0.36);
+    this.playTone(210, 48, 0.24, 'sawtooth', 0.22);
+  }
+
+  ricochet() {
+    this.unlock();
+    this.playTone(1350, 720, 0.075, 'square', 0.11);
+  }
+
+  reloadStart() {
+    this.unlock();
+    this.playTone(280, 210, 0.08, 'triangle', 0.14);
+    this.playTone(220, 340, 0.09, 'sine', 0.12, 0.08);
+  }
+
+  reloadDone() {
+    this.unlock();
+    this.playTone(660, 880, 0.09, 'triangle', 0.16);
+    this.playTone(990, 1320, 0.11, 'sine', 0.14, 0.07);
+  }
+
+  flip() {
+    this.unlock();
+    this.playNoise(0.22, 1600, 0.16);
+    this.playTone(260, 520, 0.12, 'sine', 0.1);
+    this.playTone(520, 240, 0.18, 'sine', 0.08, 0.11);
+  }
 }
 
 window.soundEngine = new SoundEngine();

@@ -34,6 +34,10 @@
     hudLevel: $('hudLevel'),
     hudBoostFill: $('hudBoostFill'),
     activeBuffs: $('activeBuffs'),
+    btnFireTouch: $('btnFireTouch'),
+    hudAmmoPips: $('hudAmmoPips'),
+    fireReloadFill: $('fireReloadFill'),
+    fireBtnLabel: $('fireBtnLabel'),
     btnBoostTouch: $('btnBoostTouch'),
     btnCalibrateHud: $('btnCalibrateHud'),
     tiltIndicator: $('tiltIndicator'),
@@ -223,6 +227,23 @@
         lastHud.tiltPos = tKey;
         els.tiltDot.style.transform = `translate(${tx}px, ${ty}px)`;
       }
+    }
+
+    const ammoKey = `${snap.ammoMax}_${snap.ammo}_${snap.reloading ? 1 : 0}`;
+    if (lastHud.ammoKey !== ammoKey) {
+      lastHud.ammoKey = ammoKey;
+      let aPips = '';
+      for (let i = 0; i < snap.ammoMax; i++) {
+        aPips += `<span class="ammo-pip ${i < snap.ammo ? 'ready' : ''}"></span>`;
+      }
+      els.hudAmmoPips.innerHTML = aPips;
+      els.btnFireTouch.classList.toggle('reloading', Boolean(snap.reloading));
+      els.fireBtnLabel.textContent = snap.reloading ? 'RELOAD' : 'FIRE';
+    }
+    const rPct = snap.reloading ? `${Math.round(snap.reloadProgress * 100)}%` : '0%';
+    if (lastHud.rPct !== rPct) {
+      lastHud.rPct = rPct;
+      els.fireReloadFill.style.width = rPct;
     }
   }
 
@@ -603,6 +624,32 @@
   els.btnSoundHud.addEventListener('click', toggleMute);
   els.btnSoundMenu.addEventListener('click', toggleMute);
   els.btnPause.addEventListener('click', () => game.togglePause());
+
+  // Zero-delay multi-touch FIRE thumb trigger + tap ammo pips to reload early
+  els.btnFireTouch.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    game.fireCannon();
+  }, { passive: false });
+  els.btnFireTouch.addEventListener('click', (e) => {
+    e.stopPropagation();
+    game.fireCannon();
+  });
+  els.hudAmmoPips.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    game.startReload();
+  }, { passive: false });
+  els.hudAmmoPips.addEventListener('click', (e) => {
+    e.stopPropagation();
+    game.startReload();
+  });
+  els.hudAmmoPips.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      game.startReload();
+    }
+  });
 
   // Zero-delay multi-touch BOOST thumb trigger
   els.btnBoostTouch.addEventListener('touchstart', (e) => {

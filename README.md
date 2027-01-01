@@ -24,6 +24,8 @@ An endless 3D chase-camera jet game built with **Three.js (WebGL)**, Vanilla CSS
 | **Tilt / Accelerometer Mode** | Switch to **Tilt / Accel** on Title or Pause; tilt your phone left/right/up/down to fly (auto-calibrates to your holding angle; works in portrait & landscape) |
 | **Re-zero Tilt Angle** | Tap the **Calibrate (`⌖`)** icon during flight or inside Pause |
 | **Afterburner Boost** | **Double-Tap** anywhere in the sky or tap the **BOOST** thumb button (supports multi-touch while steering!) |
+| **Cannon Fire & Reload** | Tap the **FIRE** thumb button (5-round magazine with auto-reload; tap the ammo pips to reload early). Destroys mines, meteors, launched missiles, and storm clouds! |
+| **Side Flip (Barrel Roll)** | Swipe sharply left/right (or steep tilt in Tilt mode) to pull off a 360° corkscrew side flip |
 | **Pick Checkpoint Reward** | Tap a reward card |
 | **Pause / Mute** | On-screen Pause / Sound buttons |
 

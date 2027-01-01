@@ -109,7 +109,19 @@
         boost: 100,
         boostTimer: 0,
         magnetTimer: 0,
+        ammoMax: 5,
+        ammo: 5,
+        fireCooldown: 0,
+        reloading: false,
+        reloadTimer: 0,
+        reloadDuration: 2.5,
+        flipActive: false,
+        flipTimer: 0,
+        flipDuration: 0.56,
+        flipDir: 1,
+        flipCooldown: 0,
       };
+      this.menuFlipTimer = 3.2;
 
       // Run metrics
       this.distance = 0;
@@ -133,8 +145,10 @@
       this.collectibles = [];
       this.particlePool = [];
       this.trailPool = [];
+      this.bulletPool = [];
       this.trailCursor = 0;
       this.particleCursor = 0;
+      this.bulletCursor = 0;
       this.trailSpawnAccum = 0;
       this.scenery = [];
       this.clouds = [];
@@ -152,6 +166,7 @@
       this.dragActive = false;
       this.dragLastX = 0;
       this.dragLastY = 0;
+      this.dragLastTime = 0;
       this.dragTargetX = 0;
       this.dragTargetY = 5.5;
       this.lastTapTime = 0;
@@ -382,6 +397,31 @@
         mesh.visible = false;
         this.scene.add(mesh);
         this.particlePool.push({ mesh, vx: 0, vy: 0, vz: 0, life: 0, active: false });
+      }
+
+      // Zero-allocation reusable twin-plasma cannon projectile pool
+      const boltOuterGeo = new THREE.BoxGeometry(0.34, 0.34, 6.8);
+      const boltCoreGeo = new THREE.BoxGeometry(0.16, 0.16, 7.4);
+      const boltOuterMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.92,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const boltCoreMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      for (let i = 0; i < 10; i++) {
+        const group = new THREE.Group();
+        [-1.05, 1.05].forEach((ox) => {
+          const outer = new THREE.Mesh(boltOuterGeo, boltOuterMat);
+          outer.position.x = ox;
+          const core = new THREE.Mesh(boltCoreGeo, boltCoreMat);
+          core.position.x = ox;
+          group.add(outer, core);
+        });
+        group.visible = false;
+        this.scene.add(group);
+        this.bulletPool.push({ mesh: group, x: 0, y: 0, z: 0, prevZ: 0, vz: 115, life: 0, active: false });
       }
     }
 
@@ -626,22 +666,32 @@
       this.dragActive = true;
       this.dragLastX = x;
       this.dragLastY = y;
+      this.dragLastTime = nowMs;
       this.dragTargetX = this.jet.x;
       this.dragTargetY = this.jet.y;
     }
 
     moveDrag(x, y) {
       if (!this.dragActive || this.state !== 'playing') return;
+      const nowMs = performance.now();
       const dx = x - this.dragLastX;
       const dy = y - this.dragLastY;
+      const dtMs = Math.max(8, nowMs - this.dragLastTime);
       this.dragLastX = x;
       this.dragLastY = y;
+      this.dragLastTime = nowMs;
 
       const sens = clamp(Number(this.save.data.controlSensitivity) || 1.0, 0.5, 1.8);
       const scaleX = ((this.boundX * 2) / Math.max(260, this.width)) * 1.48 * sens;
       const scaleY = ((this.maxY - this.minY) / Math.max(260, this.height)) * 1.55 * sens;
       this.dragTargetX = clamp(this.dragTargetX + dx * scaleX, -this.boundX, this.boundX);
       this.dragTargetY = clamp(this.dragTargetY - dy * scaleY, this.minY, this.maxY);
+
+      // Sharp horizontal flick triggers a 360° side flip in the dodge direction
+      const horizSpeed = Math.abs(dx) / (dtMs / 1000);
+      if (Math.abs(dx) >= 12 && horizSpeed >= 480) {
+        this.triggerSideFlip(dx < 0 ? 1 : -1);
+      }
     }
 
     endDrag() {
@@ -797,6 +847,10 @@
         t.active = false;
         t.mesh.visible = false;
       }
+      for (const b of this.bulletPool) {
+        b.active = false;
+        b.mesh.visible = false;
+      }
 
       if (this.checkpointGate) {
         this.scene.remove(this.checkpointGate.mesh);
@@ -851,6 +905,17 @@
         boost: 100,
         boostTimer: 0,
         magnetTimer: 0,
+        ammoMax: 5,
+        ammo: 5,
+        fireCooldown: 0,
+        reloading: false,
+        reloadTimer: 0,
+        reloadDuration: 2.5,
+        flipActive: false,
+        flipTimer: 0,
+        flipDuration: 0.62,
+        flipDir: 1,
+        flipCooldown: 0,
       };
       this.refreshJetModel();
 
@@ -884,6 +949,10 @@
       this.jet.roll = 0;
       this.jet.pitch = 0;
       this.jet.yaw = 0;
+      this.jet.flipActive = false;
+      this.jet.flipTimer = 0;
+      this.jet.flipCooldown = 0;
+      this.menuFlipTimer = 2.6;
       this.jet.shields = this.getActiveJet().perks.startShield;
       this.refreshJetModel();
       this.endDrag();
@@ -918,6 +987,132 @@
       window.soundEngine.boost();
       this.cb.onToast?.('AFTERBURNER BOOST!', 'gold');
       this.emitBurst(this.jet.x, this.jet.y, 1.8, 12, 0xff8a3d, 15);
+    }
+
+    triggerSideFlip(dir = 1, allowMenu = false) {
+      if (!allowMenu && this.state !== 'playing') return false;
+      if (this.jet.flipActive || this.jet.flipCooldown > 0) return false;
+      this.jet.flipActive = true;
+      this.jet.flipTimer = 0;
+      this.jet.flipDir = dir >= 0 ? 1 : -1;
+      this.jet.flipCooldown = allowMenu ? 1.5 : 0.78;
+      if (this.state === 'playing') {
+        window.soundEngine.flip();
+      }
+      return true;
+    }
+
+    getSideFlipAngle() {
+      if (!this.jet.flipActive) return 0;
+      const p = clamp(this.jet.flipTimer / this.jet.flipDuration, 0, 1);
+      // Smooth quadratic ease-in-out full 360° barrel roll
+      const eased = p < 0.5 ? 2 * p * p : 1 - Math.pow(-2 * p + 2, 2) / 2;
+      return this.jet.flipDir * eased * Math.PI * 2;
+    }
+
+    startReload() {
+      if (this.state !== 'playing') return;
+      if (this.jet.reloading || this.jet.ammo >= this.jet.ammoMax) return;
+      this.jet.reloading = true;
+      this.jet.reloadTimer = 0;
+      window.soundEngine.reloadStart();
+      this.hudAccum = 1;
+    }
+
+    fireCannon() {
+      if (this.state !== 'playing') return;
+      if (this.jet.reloading) return;
+      if (this.jet.fireCooldown > 0) return;
+      if (this.jet.ammo <= 0) {
+        this.startReload();
+        return;
+      }
+
+      this.jet.ammo -= 1;
+      this.jet.fireCooldown = 0.16;
+
+      const slot = this.bulletPool[this.bulletCursor];
+      this.bulletCursor = (this.bulletCursor + 1) % this.bulletPool.length;
+      slot.active = true;
+      slot.x = this.jet.x;
+      slot.y = this.jet.y;
+      slot.z = -3.4;
+      slot.prevZ = -1.2;
+      slot.vz = 115;
+      slot.life = 1.4;
+      slot.mesh.position.set(slot.x, slot.y, slot.z);
+      slot.mesh.rotation.z = this.jet.roll + this.getSideFlipAngle();
+      slot.mesh.visible = true;
+
+      // Crisp muzzle sparks at wingtip cannon mounts
+      this.emitBurst(this.jet.x, this.jet.y, -2.0, 5, 0x38bdf8, 8);
+      this.shake = Math.max(this.shake, 0.12);
+      window.soundEngine.fire();
+
+      if (this.jet.ammo <= 0) {
+        this.startReload();
+      }
+      this.hudAccum = 1;
+    }
+
+    updateBullets(dt) {
+      const mults = this.getUpgradeMultipliers();
+      const destroyLabels = {
+        mine: 'MINE DESTROYED',
+        meteor: 'METEOR SHATTERED',
+        missile: 'MISSILE INTERCEPTED',
+        storm: 'STORM CLEARED',
+      };
+
+      for (const b of this.bulletPool) {
+        if (!b.active) continue;
+        b.prevZ = b.z;
+        b.z -= b.vz * dt;
+        b.life -= dt;
+        b.mesh.position.z = b.z;
+
+        if (b.life <= 0 || b.z < -160) {
+          b.active = false;
+          b.mesh.visible = false;
+          continue;
+        }
+
+        let hit = false;
+        for (let i = this.obstacles.length - 1; i >= 0; i--) {
+          const ob = this.obstacles[i];
+          if (ob.kind === 'missile' && ob.telegraph > 0) continue;
+
+          // Swept Z check prevents fast plasma bolts from tunneling through targets
+          if (ob.z > b.prevZ + 2.8 || ob.z < b.z - 2.8) continue;
+
+          const dist = this.getObstacleDistance(ob, b.x, b.y);
+          if (dist <= 1.85) {
+            hit = true;
+            if (ob.kind === 'mine' || ob.kind === 'meteor' || ob.kind === 'missile' || ob.kind === 'storm') {
+              const pts = Math.round(80 * this.multiplier);
+              this.score += pts;
+              this.awardXp(Math.round(8 * mults.xpMult), false);
+              const burstColor = ob.kind === 'storm' ? 0xfde047 : 0xff8a3d;
+              this.emitBurst(ob.x, ob.y, ob.z, 18, burstColor, 17);
+              this.shake = Math.max(this.shake, 0.25);
+              window.soundEngine.explode();
+              this.cb.onToast?.(`${destroyLabels[ob.kind]} +${pts}`, 'gold');
+              this.removeObstacleAt(i);
+              this.hudAccum = 1;
+            } else {
+              // Armored pillar / laser barrier deflects cannon fire with sparks
+              this.emitBurst(b.x, b.y, ob.z + 0.8, 6, 0x7dd3fc, 10);
+              window.soundEngine.ricochet();
+            }
+            break;
+          }
+        }
+
+        if (hit) {
+          b.active = false;
+          b.mesh.visible = false;
+        }
+      }
     }
 
     setFovSmooth(target, dt) {
@@ -983,6 +1178,20 @@
         this.updateWorldScroll(dt);
 
         const isNarrow = this.width < 760;
+        this.menuFlipTimer -= dt;
+        if (this.menuFlipTimer <= 0 && !this.jet.flipActive) {
+          this.triggerSideFlip(Math.random() < 0.5 ? 1 : -1, true);
+          this.menuFlipTimer = 6.2;
+        }
+        if (this.jet.flipCooldown > 0) this.jet.flipCooldown = Math.max(0, this.jet.flipCooldown - dt);
+        if (this.jet.flipActive) {
+          this.jet.flipTimer += dt * 0.85;
+          if (this.jet.flipTimer >= this.jet.flipDuration) {
+            this.jet.flipActive = false;
+            this.jet.flipTimer = 0;
+          }
+        }
+
         this.jet.x = isNarrow ? 0 : 4.2;
         this.jet.y = (isNarrow ? 8.2 : 6.1) + Math.sin(this.time * 1.35) * 0.55;
         this.jet.roll = Math.sin(this.time * 0.9) * 0.16 - 0.34;
@@ -992,7 +1201,7 @@
         this.jetObj.group.visible = true;
         this.jetObj.group.position.set(this.jet.x, this.jet.y, 0);
         this.jetObj.group.rotation.order = 'YXZ';
-        this.jetObj.group.rotation.set(this.jet.pitch, this.jet.yaw, this.jet.roll);
+        this.jetObj.group.rotation.set(this.jet.pitch, this.jet.yaw, this.jet.roll + this.getSideFlipAngle());
         this.jetObj.update(this.time, false, this.getActiveJet().perks.startShield > 0);
         this.shadowDisc.position.set(this.jet.x, -0.35, 0);
         this.shadowDisc.scale.setScalar(clamp(1.2 - this.jet.y * 0.05, 0.45, 1));
@@ -1033,6 +1242,26 @@
       if (this.jet.invuln > 0) this.jet.invuln = Math.max(0, this.jet.invuln - dt);
       if (this.jet.boostTimer > 0) this.jet.boostTimer = Math.max(0, this.jet.boostTimer - dt);
       if (this.jet.magnetTimer > 0) this.jet.magnetTimer = Math.max(0, this.jet.magnetTimer - dt);
+      if (this.jet.fireCooldown > 0) this.jet.fireCooldown = Math.max(0, this.jet.fireCooldown - dt);
+      if (this.jet.flipCooldown > 0) this.jet.flipCooldown = Math.max(0, this.jet.flipCooldown - dt);
+      if (this.jet.reloading) {
+        this.jet.reloadTimer += dt;
+        if (this.jet.reloadTimer >= this.jet.reloadDuration) {
+          this.jet.reloading = false;
+          this.jet.reloadTimer = 0;
+          this.jet.ammo = this.jet.ammoMax;
+          window.soundEngine.reloadDone();
+          this.cb.onToast?.('CANNON RELOADED', 'cyan');
+          this.hudAccum = 1;
+        }
+      }
+      if (this.jet.flipActive) {
+        this.jet.flipTimer += dt;
+        if (this.jet.flipTimer >= this.jet.flipDuration) {
+          this.jet.flipActive = false;
+          this.jet.flipTimer = 0;
+        }
+      }
       this.jet.boost = Math.min(100, this.jet.boost + dt * 9.5 * mults.boostRate);
       if (this.comboTimer > 0) {
         this.comboTimer -= dt;
@@ -1065,6 +1294,10 @@
           this.jet.vy = lerp(this.jet.vy, this.tiltSmoothY * moveSpeed * 0.92, dt * 12);
           this.dragTargetX = this.jet.x;
           this.dragTargetY = this.jet.y;
+          // Trigger barrel roll on steep intentional tilt
+          if (Math.abs(this.tiltSmoothX) > 0.78) {
+            this.triggerSideFlip(this.tiltSmoothX < 0 ? 1 : -1);
+          }
         }
       } else if (this.dragActive) {
         // Smooth relative finger drag steering (zero snapping, thumb never covers jet)
@@ -1082,11 +1315,17 @@
       this.jet.pitch = lerp(this.jet.pitch, clamp(this.jet.vy * 0.036, -0.45, 0.45), dt * 12);
       this.jet.yaw = lerp(this.jet.yaw, clamp(-this.jet.vx * 0.015, -0.22, 0.22), dt * 10);
 
+      // High-speed lateral banking dodge also triggers a sleek side flip
+      if (Math.abs(this.jet.vx) > 13.5 && !this.jet.flipActive && this.jet.flipCooldown <= 0) {
+        this.triggerSideFlip(this.jet.vx < 0 ? 1 : -1);
+      }
+
+      const flipAngle = this.getSideFlipAngle();
       const blink = this.jet.invuln > 0 && this.jet.boostTimer <= 0 && Math.floor(this.time * 18) % 2 === 0;
       this.jetObj.group.visible = !blink;
       this.jetObj.group.position.set(this.jet.x, this.jet.y, 0);
       this.jetObj.group.rotation.order = 'YXZ';
-      this.jetObj.group.rotation.set(this.jet.pitch, this.jet.yaw, this.jet.roll);
+      this.jetObj.group.rotation.set(this.jet.pitch, this.jet.yaw, this.jet.roll + flipAngle);
       this.jetObj.update(this.time, this.jet.boostTimer > 0, this.jet.shields > 0);
 
       this.shadowDisc.position.set(this.jet.x, -0.32, 0);
@@ -1108,7 +1347,8 @@
         this.jet.boostTimer > 0 ? 10.2 : 11.4
       );
       this.camera.lookAt(this.jet.x * 0.28, this.jet.y * 0.42 + 0.6, -34);
-      this.camera.rotation.z = lerp(this.camera.rotation.z, clamp(-this.jet.vx * 0.008, -0.14, 0.14), dt * 6);
+      const camFlipKick = this.jet.flipActive ? Math.sin((this.jet.flipTimer / this.jet.flipDuration) * Math.PI) * this.jet.flipDir * 0.08 : 0;
+      this.camera.rotation.z = lerp(this.camera.rotation.z, clamp(-this.jet.vx * 0.008, -0.14, 0.14) + camFlipKick, dt * 6);
 
       this.speedLines.visible = this.jet.boostTimer > 0;
       if (this.jet.boostTimer > 0) {
@@ -1154,6 +1394,7 @@
         }
       }
 
+      this.updateBullets(dt);
       this.updateObstacles(dt);
       this.updateCollectibles(dt, mults);
       this.updateParticles(dt);
@@ -1213,11 +1454,13 @@
 
     updateTrail(dt) {
       this.trailSpawnAccum += dt;
-      if (this.trailSpawnAccum >= 0.032) {
+      const interval = this.jet.flipActive ? 0.018 : 0.032;
+      if (this.trailSpawnAccum >= interval) {
         this.trailSpawnAccum = 0;
         const mat = this.jet.boostTimer > 0 ? this.trailBoostMat : this.trailNormalMat;
-        const cosR = Math.cos(this.jet.roll);
-        const sinR = Math.sin(this.jet.roll);
+        const visualRoll = this.jet.roll + this.getSideFlipAngle();
+        const cosR = Math.cos(visualRoll);
+        const sinR = Math.sin(visualRoll);
         [-1.85, 1.85].forEach((ox) => {
           const slot = this.trailPool[this.trailCursor];
           this.trailCursor = (this.trailCursor + 1) % this.trailPool.length;
@@ -1857,6 +2100,12 @@
         boost: this.jet.boost,
         boostActive: this.jet.boostTimer > 0,
         magnetTimer: this.jet.magnetTimer,
+        ammo: this.jet.ammo,
+        ammoMax: this.jet.ammoMax,
+        reloading: this.jet.reloading,
+        reloadProgress: this.jet.reloading
+          ? clamp(this.jet.reloadTimer / Math.max(0.01, this.jet.reloadDuration), 0, 1)
+          : 0,
         controlMode: this.save.data.controlMode,
         tiltActive: this.save.data.controlMode === 'tilt' && this.tiltHasData,
         tiltX: this.tiltSmoothX,

@@ -101,7 +101,16 @@
         </div>
       </div>
       <div id="activeBuffs" class="active-buffs"></div>
-      <button id="btnBoostTouch" class="boost-touch-btn" type="button">BOOST</button>
+      <div class="flight-actions">
+        <div class="fire-control">
+          <div id="hudAmmoPips" class="ammo-pips" role="button" tabindex="0" title="Tap to reload cannon" aria-label="Cannon ammo — tap to reload"></div>
+          <button id="btnFireTouch" class="fire-touch-btn" type="button" aria-label="Fire cannon">
+            <span id="fireReloadFill" class="fire-reload-fill"></span>
+            <span id="fireBtnLabel" class="fire-btn-label">FIRE</span>
+          </button>
+        </div>
+        <button id="btnBoostTouch" class="boost-touch-btn" type="button">BOOST</button>
+      </div>
     </footer>
 
     <!-- Floating notifications (Level up, Biome change, Mission complete) -->
@@ -193,9 +202,10 @@
 
       <div class="title-footer">
         <div class="controls-hint">
-          <span><kbd>Drag</kbd> Anywhere to steer</span>
-          <span><kbd>Tilt</kbd> Accelerometer mode</span>
-          <span><kbd>Double-Tap</kbd> or <kbd>BOOST</kbd> Afterburner</span>
+          <span><kbd>Drag</kbd> Steer</span>
+          <span><kbd>Flick</kbd> Side Flip</span>
+          <span><kbd>FIRE</kbd> Destroy Hazards</span>
+          <span><kbd>Double-Tap</kbd> / <kbd>BOOST</kbd></span>
         </div>
         <button id="btnMissionsOpen" class="missions-preview-btn" type="button">
           <span class="mission-dot"></span>

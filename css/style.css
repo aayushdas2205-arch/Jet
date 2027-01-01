@@ -1251,6 +1251,85 @@ body,
   gap: 10px;
 }
 
+.flight-actions {
+  display: flex;
+  align-items: flex-end;
+  gap: 10px;
+  pointer-events: auto;
+}
+
+.fire-control {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+
+.ammo-pips {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 7px;
+  background: var(--surface-glass);
+  border: 1px solid var(--border-subtle);
+  border-radius: 999px;
+  backdrop-filter: blur(8px);
+  cursor: pointer;
+}
+
+.ammo-pip {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.2);
+  transition: background-color 0.12s ease, transform 0.12s ease;
+}
+
+.ammo-pip.ready {
+  background: var(--accent-cyan);
+  box-shadow: 0 0 6px rgba(76, 212, 232, 0.72);
+}
+
+.fire-touch-btn {
+  position: relative;
+  overflow: hidden;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  min-width: 88px;
+  min-height: 44px;
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #0b192c;
+  background: var(--accent-cyan);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(76, 212, 232, 0.34);
+}
+
+.fire-touch-btn.reloading {
+  color: var(--text-main);
+  background: var(--surface-panel);
+  border: 1px solid var(--border-strong);
+  box-shadow: none;
+}
+
+.fire-reload-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  width: 0%;
+  background: rgba(76, 212, 232, 0.42);
+  pointer-events: none;
+  transition: width 0.06s linear;
+}
+
+.fire-btn-label {
+  position: relative;
+  z-index: 1;
+}
+
 .boost-touch-btn {
   display: inline-flex;
   align-items: center;
@@ -1266,6 +1345,116 @@ body,
   background: var(--accent-primary);
   border-radius: 999px;
   box-shadow: 0 8px 24px rgba(255, 107, 53, 0.36);
+}
+
+@media (max-width: 600px) {
+  .hud {
+    grid-template-columns: auto minmax(0, 1fr);
+    gap: 6px;
+    padding: 8px 10px;
+  }
+
+  .hud-left {
+    gap: 8px;
+    min-width: 0;
+  }
+
+  .metric-label {
+    font-size: 9px;
+    letter-spacing: 0.08em;
+  }
+
+  .metric-value {
+    font-size: 14px;
+  }
+
+  .hud-right {
+    gap: 4px;
+    min-width: 0;
+    justify-content: flex-end;
+  }
+
+  .hud-stat-group {
+    gap: 4px;
+  }
+
+  .stat-chip {
+    height: 30px;
+    padding: 0 7px;
+    font-size: 11px;
+    gap: 4px;
+  }
+
+  .chip-icon {
+    width: 10px;
+    height: 10px;
+  }
+
+  .pip {
+    width: 7px;
+    height: 7px;
+  }
+
+  .hearts-row {
+    gap: 3px;
+  }
+
+  .hud-actions {
+    gap: 4px;
+  }
+
+  .hud-actions .icon-btn {
+    width: 30px;
+    height: 30px;
+  }
+
+  .hud-actions .icon-btn svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .checkpoint-bar-wrap {
+    min-width: 0;
+    padding: 6px 10px;
+  }
+
+  .checkpoint-bar-meta {
+    font-size: 10px;
+  }
+
+  .flight-bar {
+    padding: 10px 12px;
+    gap: 8px;
+  }
+
+  .boost-meter {
+    padding: 6px 9px;
+    gap: 6px;
+  }
+
+  .boost-track {
+    width: 62px;
+  }
+
+  .active-buffs {
+    position: absolute;
+    left: 50%;
+    bottom: 72px;
+    transform: translateX(-50%);
+    justify-content: center;
+  }
+
+  .flight-actions {
+    gap: 7px;
+  }
+
+  .fire-touch-btn,
+  .boost-touch-btn {
+    min-width: 74px;
+    min-height: 42px;
+    padding: 8px 13px;
+    font-size: 12px;
+  }
 }
 
 .tilt-indicator {
