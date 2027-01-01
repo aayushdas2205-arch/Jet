@@ -240,6 +240,33 @@
 
   let previewRaf = null;
   const previewCanvases = [];
+  let previewRenderer = null;
+  let previewScene = null;
+  let previewCamera = null;
+  const previewMeshes = new Map();
+
+  function ensurePreviewRenderer() {
+    if (previewRenderer) return;
+    const w = 280;
+    const h = 112;
+    previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    previewRenderer.setSize(w, h, false);
+    previewRenderer.setPixelRatio(1);
+    previewRenderer.outputColorSpace = THREE.SRGBColorSpace;
+
+    previewScene = new THREE.Scene();
+    previewScene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 1.3));
+    const key = new THREE.DirectionalLight(0xfff7ed, 1.6);
+    key.position.set(8, 12, 10);
+    previewScene.add(key);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    rim.position.set(-8, 4, -8);
+    previewScene.add(rim);
+
+    previewCamera = new THREE.PerspectiveCamera(42, w / h, 0.1, 40);
+    previewCamera.position.set(0, 2.35, 6.2);
+    previewCamera.lookAt(0, 0, 0);
+  }
 
   function openHangar(initialTab = 'jets') {
     window.soundEngine.click();
@@ -256,6 +283,7 @@
       cancelAnimationFrame(previewRaf);
       previewRaf = null;
     }
+    game.refreshJetModel?.();
     refreshMenu();
   }
 
@@ -293,7 +321,7 @@
       const canvas = document.createElement('canvas');
       canvas.className = 'jet-preview';
       canvas.width = 280;
-      canvas.height = 96;
+      canvas.height = 112;
       previewCanvases.push({ canvas, jet });
 
       let btnClass = 'buy';
@@ -338,6 +366,7 @@
         if (unlocked) {
           save.data.equippedJet = jet.id;
           save.save();
+          game.refreshJetModel?.();
           window.soundEngine.click();
           showToast(`${jet.name} equipped`, 'cyan');
         } else if (canBuy) {
@@ -345,6 +374,7 @@
           save.data.unlockedJets.push(jet.id);
           save.data.equippedJet = jet.id;
           save.save();
+          game.refreshJetModel?.();
           window.soundEngine.unlockJet();
           showToast(`Unlocked ${jet.name}!`, 'gold');
         }
@@ -361,16 +391,38 @@
 
   function startPreviewLoop() {
     if (previewRaf) cancelAnimationFrame(previewRaf);
+    ensurePreviewRenderer();
+
+    for (const item of previewCanvases) {
+      if (!previewMeshes.has(item.jet.id)) {
+        const obj = window.JET_3D.createJetMesh(item.jet, { shielded: item.jet.perks.startShield > 0 });
+        obj.group.visible = false;
+        previewScene.add(obj.group);
+        previewMeshes.set(item.jet.id, obj);
+      }
+    }
+
     const draw = (now) => {
       const t = now / 1000;
-      for (const item of previewCanvases) {
-        const ctx = item.canvas.getContext('2d');
-        ctx.clearRect(0, 0, item.canvas.width, item.canvas.height);
-        ctx.save();
-        ctx.translate(item.canvas.width / 2 + 6, item.canvas.height / 2 + Math.sin(t * 2.2) * 4);
-        ctx.rotate(Math.cos(t * 2.2) * 0.04);
-        drawJet(ctx, item.jet, t, 1.48, { boosting: false, shielded: item.jet.perks.startShield > 0 });
-        ctx.restore();
+      const tabJetsActive = $('tabJets').classList.contains('active');
+      if (tabJetsActive) {
+        for (let i = 0; i < previewCanvases.length; i++) {
+          const item = previewCanvases[i];
+          const obj = previewMeshes.get(item.jet.id);
+          if (!obj) continue;
+          obj.group.visible = true;
+          obj.group.position.set(0, Math.sin(t * 2 + i) * 0.14, 0);
+          obj.group.rotation.order = 'YXZ';
+          obj.group.rotation.set(0.14, t * 0.72 + i * 0.9, Math.sin(t * 1.3 + i) * 0.08);
+          obj.update(t, false, item.jet.perks.startShield > 0);
+          previewRenderer.clear();
+          previewRenderer.render(previewScene, previewCamera);
+          obj.group.visible = false;
+
+          const ctx = item.canvas.getContext('2d');
+          ctx.clearRect(0, 0, item.canvas.width, item.canvas.height);
+          ctx.drawImage(previewRenderer.domElement, 0, 0, item.canvas.width, item.canvas.height);
+        }
       }
       if (!els.hangarOverlay.classList.contains('hidden')) {
         previewRaf = requestAnimationFrame(draw);

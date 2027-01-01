@@ -1,10 +1,17 @@
 /**
- * Core 60fps HTML5 Canvas game engine for JET.
- * Handles endless flight physics, biome cross-fading, parallax worlds,
- * fair obstacle generation, checkpoint gates, collectibles, particles, and input.
+ * Full Three.js 3D chase-camera game engine for JET — Endless Sky Runner.
+ * Keeps 100% compatibility with existing HUD, checkpoints, endless rewards,
+ * 8 dynamic biomes, 7 unlockable jets, endless upgrades, missions, and XP leveling.
  */
 (function () {
-  const { BIOMES, drawJet, generateCheckpointRewards } = window.JET_DATA;
+  const { BIOMES, generateCheckpointRewards } = window.JET_DATA;
+  const {
+    createJetMesh,
+    updateSkyCanvas,
+    createObstacleMesh,
+    createCollectibleMesh,
+    createCheckpointPortal,
+  } = window.JET_3D;
 
   function clamp(v, min, max) {
     return v < min ? min : v > max ? max : v;
@@ -20,26 +27,30 @@
     return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
   }
 
-  function lerpColor(c1, c2, t) {
-    if (c1.startsWith('rgba') || c2.startsWith('rgba')) return t < 0.5 ? c1 : c2;
+  function lerpColorObj(c1, c2, t) {
     const a = hexToRgb(c1);
     const b = hexToRgb(c2);
-    const r = Math.round(lerp(a[0], b[0], t));
-    const g = Math.round(lerp(a[1], b[1], t));
-    const bl = Math.round(lerp(a[2], b[2], t));
-    return `rgb(${r},${g},${bl})`;
+    return new THREE.Color(
+      lerp(a[0], b[0], t) / 255,
+      lerp(a[1], b[1], t) / 255,
+      lerp(a[2], b[2], t) / 255
+    );
+  }
+
+  function lerpRgbCss(c1, c2, t) {
+    const a = hexToRgb(c1);
+    const b = hexToRgb(c2);
+    return `rgb(${Math.round(lerp(a[0], b[0], t))},${Math.round(lerp(a[1], b[1], t))},${Math.round(lerp(a[2], b[2], t))})`;
   }
 
   class JetGame {
     constructor(canvas, saveManager, callbacks) {
       this.canvas = canvas;
-      this.ctx = canvas.getContext('2d');
       this.save = saveManager;
       this.cb = callbacks;
 
       this.width = window.innerWidth;
       this.height = window.innerHeight;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
 
       // Game states: 'menu' | 'playing' | 'paused' | 'checkpoint' | 'gameover'
       this.state = 'menu';
@@ -52,23 +63,27 @@
       this.prevBiomeIdx = 0;
       this.biomeBlend = 1;
       this.cycle = 1;
+      this.lastSkyUpdate = 0;
 
-      // World scroll & parallax
+      // Flight corridor bounds
+      this.boundX = 10.6;
+      this.minY = 2.0;
+      this.maxY = 11.4;
+
+      // World scroll
+      this.baseSpeed = 48;
+      this.speed = 48;
       this.scrollDist = 0;
-      this.baseSpeed = 310;
-      this.speed = 310;
-      this.clouds = [];
-      this.stars = [];
-      this.weatherParts = [];
-      this.mountainSeed = Math.random() * 100;
 
       // Player state
       this.jet = {
-        x: 180,
-        y: 260,
+        x: 4.5,
+        y: 6.2,
         vx: 0,
         vy: 0,
-        tilt: 0,
+        roll: 0,
+        pitch: 0,
+        yaw: 0,
         hull: 3,
         maxHull: 3,
         shields: 0,
@@ -85,9 +100,9 @@
       this.runCredits = 0;
       this.runXp = 0;
       this.checkpoints = 0;
-      this.nextCheckpointDist = 500;
       this.lastCheckpointDist = 0;
       this.checkpointSpan = 500;
+      this.nextCheckpointDist = 500;
       this.checkpointGate = null;
       this.multiplier = 1.0;
       this.combo = 0;
@@ -99,64 +114,316 @@
       this.obstacles = [];
       this.collectibles = [];
       this.particles = [];
-      this.trail = [];
-      this.floatingTexts = [];
+      this.trailDots = [];
+      this.scenery = [];
+      this.clouds = [];
       this.spawnTimer = 1.1;
       this.collectibleTimer = 0.7;
       this.shake = 0;
       this.flashAlpha = 0;
-      this.flashColor = '#ffffff';
+      this.flashEl = null;
       this.currentRewards = [];
+      this.jetIdBuilt = null;
 
-      // Input state
+      // Input
       this.keys = new Set();
       this.pointerActive = false;
-      this.pointerX = 0;
-      this.pointerY = 0;
+      this.pointerNormX = 0;
+      this.pointerNormY = 0;
 
-      this.resize();
-      this.initBackground();
+      this.initOverlayFX();
+      this.initThree();
+      this.buildWorld();
+      this.applyBiomeVisuals(1, true);
+      this.refreshJetModel();
       this.bindEvents();
       this.startLoop();
+    }
+
+    initOverlayFX() {
+      const flash = document.createElement('div');
+      flash.style.cssText = 'position:fixed;inset:0;pointer-events:none;z-index:8;opacity:0;background:#fff;transition:opacity 0.08s linear;';
+      document.body.appendChild(flash);
+      this.flashEl = flash;
+    }
+
+    triggerFlash(color, alpha) {
+      if (!this.flashEl) return;
+      this.flashEl.style.background = color;
+      this.flashAlpha = alpha;
+      this.flashEl.style.opacity = String(alpha);
+    }
+
+    initThree() {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas: this.canvas,
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      this.renderer.setSize(this.width, this.height, false);
+      this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+      this.scene = new THREE.Scene();
+      this.scene.fog = new THREE.Fog(0x3b82f6, 52, 185);
+
+      this.camera = new THREE.PerspectiveCamera(62, this.width / this.height, 0.2, 340);
+      this.camera.position.set(0, 6.2, 12.2);
+
+      // Lighting rig
+      this.hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x1e3a5f, 1.15);
+      this.scene.add(this.hemiLight);
+
+      this.sunLight = new THREE.DirectionalLight(0xfff7ed, 1.35);
+      this.sunLight.position.set(32, 48, 22);
+      this.scene.add(this.sunLight);
+
+      this.rimLight = new THREE.DirectionalLight(0x38bdf8, 0.55);
+      this.rimLight.position.set(-28, 18, -32);
+      this.scene.add(this.rimLight);
+
+      // Sky dome gradient texture
+      this.skyCanvas = document.createElement('canvas');
+      this.skyCanvas.width = 4;
+      this.skyCanvas.height = 256;
+      const b0 = BIOMES[0];
+      updateSkyCanvas(this.skyCanvas, b0.skyTop, b0.skyMid, b0.skyBottom);
+      this.skyTex = new THREE.CanvasTexture(this.skyCanvas);
+      this.skyDome = new THREE.Mesh(
+        new THREE.SphereGeometry(260, 24, 16),
+        new THREE.MeshBasicMaterial({ map: this.skyTex, side: THREE.BackSide, fog: false })
+      );
+      this.scene.add(this.skyDome);
+
+      // Glowing 3D Sun / Moon
+      this.sunGroup = new THREE.Group();
+      this.sunDisc = new THREE.Mesh(
+        new THREE.SphereGeometry(11, 20, 16),
+        new THREE.MeshBasicMaterial({ color: 0xfde68a, fog: false })
+      );
+      const haloCanvas = document.createElement('canvas');
+      haloCanvas.width = 128;
+      haloCanvas.height = 128;
+      const hctx = haloCanvas.getContext('2d');
+      const hgrad = hctx.createRadialGradient(64, 64, 14, 64, 64, 64);
+      hgrad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
+      hgrad.addColorStop(0.45, 'rgba(255, 255, 255, 0.24)');
+      hgrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      hctx.fillStyle = hgrad;
+      hctx.fillRect(0, 0, 128, 128);
+      const haloTex = new THREE.CanvasTexture(haloCanvas);
+      this.sunHalo = new THREE.Sprite(
+        new THREE.SpriteMaterial({
+          map: haloTex,
+          color: 0xfde68a,
+          transparent: true,
+          opacity: 0.72,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+          fog: false,
+        })
+      );
+      this.sunHalo.scale.set(58, 58, 1);
+      this.sunGroup.add(this.sunDisc, this.sunHalo);
+      this.sunGroup.position.set(42, 34, -175);
+      this.scene.add(this.sunGroup);
+
+      // Starfield
+      const starPos = new Float32Array(180 * 3);
+      for (let i = 0; i < 180; i++) {
+        starPos[i * 3] = (Math.random() - 0.5) * 260;
+        starPos[i * 3 + 1] = 18 + Math.random() * 110;
+        starPos[i * 3 + 2] = -60 - Math.random() * 150;
+      }
+      const starGeo = new THREE.BufferGeometry();
+      starGeo.setAttribute('position', new THREE.BufferAttribute(starPos, 3));
+      this.starMat = new THREE.PointsMaterial({ color: 0xffffff, size: 1.15, transparent: true, opacity: 0, fog: false });
+      this.stars = new THREE.Points(starGeo, this.starMat);
+      this.scene.add(this.stars);
+
+      // Aurora ribbon
+      const aurGeo = new THREE.PlaneGeometry(180, 18, 28, 1);
+      const posAttr = aurGeo.attributes.position;
+      for (let i = 0; i < posAttr.count; i++) {
+        const px = posAttr.getX(i);
+        posAttr.setZ(i, Math.sin(px * 0.05) * 14);
+      }
+      aurGeo.computeVertexNormals();
+      this.auroraMat = new THREE.MeshBasicMaterial({
+        color: 0x34d399,
+        transparent: true,
+        opacity: 0,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+        fog: false,
+      });
+      this.aurora = new THREE.Mesh(aurGeo, this.auroraMat);
+      this.aurora.position.set(0, 46, -155);
+      this.aurora.rotation.x = 0.25;
+      this.scene.add(this.aurora);
+
+      // Soft ground shadow disc beneath the player jet for crisp altitude readability
+      this.shadowDisc = new THREE.Mesh(
+        new THREE.CircleGeometry(1.75, 20).rotateX(-Math.PI / 2),
+        new THREE.MeshBasicMaterial({
+          color: 0x050b14,
+          transparent: true,
+          opacity: 0.36,
+          depthWrite: false,
+        })
+      );
+      this.shadowDisc.position.set(0, -0.35, 0);
+      this.scene.add(this.shadowDisc);
+
+      // Magnet aura ring around jet
+      this.magnetRing = new THREE.Mesh(
+        new THREE.TorusGeometry(2.9, 0.07, 8, 32).rotateX(Math.PI / 2),
+        new THREE.MeshBasicMaterial({ color: 0x34d399, transparent: true, opacity: 0.65 })
+      );
+      this.magnetRing.visible = false;
+      this.scene.add(this.magnetRing);
+
+      // Weather particle points
+      const wCount = 220;
+      const wPos = new Float32Array(wCount * 3);
+      for (let i = 0; i < wCount; i++) {
+        wPos[i * 3] = (Math.random() - 0.5) * 56;
+        wPos[i * 3 + 1] = Math.random() * 24;
+        wPos[i * 3 + 2] = -Math.random() * 140 + 14;
+      }
+      const wGeo = new THREE.BufferGeometry();
+      wGeo.setAttribute('position', new THREE.BufferAttribute(wPos, 3));
+      this.weatherMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.35, transparent: true, opacity: 0 });
+      this.weatherPoints = new THREE.Points(wGeo, this.weatherMat);
+      this.scene.add(this.weatherPoints);
+
+      // Dynamic speed lines group (active during Afterburner Boost)
+      this.speedLines = new THREE.Group();
+      const slMat = new THREE.MeshBasicMaterial({ color: 0xfef3c7, transparent: true, opacity: 0.52 });
+      const slGeom = new THREE.BoxGeometry(0.08, 0.08, 9);
+      for (let i = 0; i < 20; i++) {
+        const line = new THREE.Mesh(slGeom, slMat);
+        const angle = (i / 20) * Math.PI * 2;
+        const rad = 6 + Math.random() * 10;
+        line.position.set(Math.cos(angle) * rad, 6 + Math.sin(angle) * (rad * 0.5), -Math.random() * 110);
+        this.speedLines.add(line);
+      }
+      this.speedLines.visible = false;
+      this.scene.add(this.speedLines);
+    }
+
+    buildWorld() {
+      // Scrolling low-poly terrain tiles (2 seamless chunks)
+      this.terrainMat = new THREE.MeshStandardMaterial({
+        color: 0x1e4268,
+        flatShading: true,
+        roughness: 0.9,
+        metalness: 0.06,
+      });
+      this.gridLineMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.14,
+      });
+
+      this.terrainTiles = [];
+      for (let t = 0; t < 2; t++) {
+        const geo = new THREE.PlaneGeometry(180, 180, 26, 22);
+        geo.rotateX(-Math.PI / 2);
+        const pos = geo.attributes.position;
+        for (let i = 0; i < pos.count; i++) {
+          const px = pos.getX(i);
+          const pz = pos.getZ(i);
+          const absX = Math.abs(px);
+          // Flat central flight valley, dramatic rolling ridges on the sides!
+          const valley = clamp((absX - 13) / 18, 0, 1);
+          const ridge =
+            (Math.sin(px * 0.09 + pz * 0.06) * 4.5 +
+              Math.cos(px * 0.17 - pz * 0.11) * 3.2 +
+              5.5) *
+            valley *
+            valley;
+          const ripple = Math.sin(px * 0.25) * 0.35 + Math.cos(pz * 0.18) * 0.35;
+          pos.setY(i, ridge + ripple - 0.65);
+        }
+        geo.computeVertexNormals();
+        const mesh = new THREE.Mesh(geo, this.terrainMat);
+        mesh.position.z = -t * 180;
+        this.scene.add(mesh);
+
+        // Subtle corridor lane rails for crisp speed & depth cue
+        const railGeo = new THREE.BoxGeometry(0.18, 0.08, 180);
+        [-12.2, 12.2].forEach((rx) => {
+          const rail = new THREE.Mesh(railGeo, this.gridLineMat);
+          rail.position.set(rx, 0.18, 0);
+          mesh.add(rail);
+        });
+
+        this.terrainTiles.push(mesh);
+      }
+
+      // Flanking 3D peaks / towers along outer corridor
+      this.sceneryMat = new THREE.MeshStandardMaterial({
+        color: 0x13314c,
+        flatShading: true,
+        roughness: 0.8,
+        metalness: 0.15,
+      });
+      for (let i = 0; i < 28; i++) {
+        const side = i % 2 === 0 ? -1 : 1;
+        const h = 10 + Math.random() * 22;
+        const w = 3.5 + Math.random() * 5.5;
+        const peak = new THREE.Mesh(new THREE.ConeGeometry(w, h, 5), this.sceneryMat);
+        peak.position.set(side * (16 + Math.random() * 26), h / 2 - 1.2, -i * 7.5);
+        this.scene.add(peak);
+        this.scenery.push(peak);
+      }
+
+      // Floating 3D cloud puffs
+      this.cloudMat = new THREE.MeshStandardMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: 0.72,
+        roughness: 1,
+        metalness: 0,
+      });
+      for (let i = 0; i < 20; i++) {
+        const cg = new THREE.Group();
+        const puffs = 3 + Math.floor(Math.random() * 2);
+        for (let p = 0; p < puffs; p++) {
+          const m = new THREE.Mesh(
+            new THREE.DodecahedronGeometry(2.1 + Math.random() * 1.9, 1),
+            this.cloudMat
+          );
+          m.position.set((p - 1) * 2.4, (Math.random() - 0.5) * 1.1, (Math.random() - 0.5) * 1.5);
+          m.scale.y = 0.55;
+          cg.add(m);
+        }
+        const side = Math.random() < 0.5 ? -1 : 1;
+        cg.position.set(side * (12 + Math.random() * 44), 11 + Math.random() * 18, -Math.random() * 190);
+        this.scene.add(cg);
+        this.clouds.push(cg);
+      }
+    }
+
+    refreshJetModel() {
+      const jetDef = this.save.getJet();
+      if (this.jetIdBuilt === jetDef.id && this.jetObj) return;
+      if (this.jetObj) {
+        this.scene.remove(this.jetObj.group);
+      }
+      this.jetObj = createJetMesh(jetDef, { shielded: this.jet.shields > 0 });
+      this.jetIdBuilt = jetDef.id;
+      this.scene.add(this.jetObj.group);
     }
 
     resize() {
       this.width = window.innerWidth;
       this.height = window.innerHeight;
-      this.dpr = Math.min(window.devicePixelRatio || 1, 2);
-      this.canvas.width = Math.floor(this.width * this.dpr);
-      this.canvas.height = Math.floor(this.height * this.dpr);
-      this.ctx.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
-      if (this.state === 'menu') {
-        this.jet.x = this.width > 700 ? this.width * 0.67 : this.width * 0.5;
-        this.jet.y = this.width > 700 ? this.height * 0.45 : this.height * 0.26;
-      } else {
-        this.jet.x = clamp(this.jet.x, 70, Math.min(this.width * 0.45, 420));
-        this.jet.y = clamp(this.jet.y, 46, this.height - 46);
-      }
-    }
-
-    initBackground() {
-      this.clouds = Array.from({ length: 12 }, () => ({
-        x: Math.random() * this.width * 1.4,
-        y: 45 + Math.random() * (this.height * 0.68),
-        w: 70 + Math.random() * 140,
-        h: 22 + Math.random() * 34,
-        speed: 0.14 + Math.random() * 0.2,
-        alpha: 0.45 + Math.random() * 0.45,
-      }));
-      this.stars = Array.from({ length: 90 }, () => ({
-        x: Math.random() * this.width,
-        y: Math.random() * this.height * 0.85,
-        r: 0.7 + Math.random() * 1.8,
-        twinkle: Math.random() * Math.PI * 2,
-      }));
-      this.weatherParts = Array.from({ length: 55 }, () => ({
-        x: Math.random() * this.width,
-        y: Math.random() * this.height,
-        speed: 120 + Math.random() * 240,
-        size: 1 + Math.random() * 2.4,
-      }));
+      this.camera.aspect = this.width / this.height;
+      this.camera.updateProjectionMatrix();
+      this.renderer.setSize(this.width, this.height, false);
     }
 
     bindEvents() {
@@ -171,9 +438,7 @@
         }
         this.keys.add(k);
 
-        if (k === ' ' && this.state === 'playing') {
-          this.triggerBoost();
-        } else if (k === 'shift' && this.state === 'playing') {
+        if ((k === ' ' || k === 'shift') && this.state === 'playing') {
           this.triggerBoost();
         } else if ((k === 'p' || k === 'escape') && (this.state === 'playing' || this.state === 'paused')) {
           this.togglePause();
@@ -188,26 +453,26 @@
         this.keys.delete(e.key.toLowerCase());
       });
 
-      const onPointerDown = (e) => {
-        if (this.state !== 'playing') return;
-        this.pointerActive = true;
-        this.pointerX = e.clientX;
-        this.pointerY = e.clientY;
-        window.soundEngine.unlock();
-      };
-      const onPointerMove = (e) => {
-        if (!this.pointerActive || this.state !== 'playing') return;
-        this.pointerX = e.clientX;
-        this.pointerY = e.clientY;
-      };
-      const onPointerUp = () => {
-        this.pointerActive = false;
+      const updatePointer = (e) => {
+        this.pointerNormX = (e.clientX / Math.max(1, this.width)) * 2 - 1;
+        this.pointerNormY = (e.clientY / Math.max(1, this.height)) * 2 - 1;
       };
 
-      this.canvas.addEventListener('pointerdown', onPointerDown);
-      window.addEventListener('pointermove', onPointerMove);
-      window.addEventListener('pointerup', onPointerUp);
-      window.addEventListener('pointercancel', onPointerUp);
+      this.canvas.addEventListener('pointerdown', (e) => {
+        if (this.state !== 'playing') return;
+        this.pointerActive = true;
+        updatePointer(e);
+        window.soundEngine.unlock();
+      });
+      window.addEventListener('pointermove', (e) => {
+        if (!this.pointerActive || this.state !== 'playing') return;
+        updatePointer(e);
+      });
+      const endPointer = () => {
+        this.pointerActive = false;
+      };
+      window.addEventListener('pointerup', endPointer);
+      window.addEventListener('pointercancel', endPointer);
     }
 
     getActiveJet() {
@@ -220,16 +485,41 @@
       return {
         handling: jet.perks.handling * (1 + u.engine * 0.06),
         boostRate: jet.perks.boostRate * (1 + u.engine * 0.06),
-        magnetRadius: (58 + u.magnet * 18) * jet.perks.magnet,
+        magnetRadius: (4.6 + u.magnet * 0.85) * jet.perks.magnet,
         xpMult: jet.perks.xp * (1 + u.xpSensor * 0.1),
         bountyMult: jet.perks.credits * (1 + u.bounty * 0.1),
         startShield: jet.perks.startShield,
       };
     }
 
+    clearDynamicEntities() {
+      for (const ob of this.obstacles) {
+        this.scene.remove(ob.mesh);
+        if (ob.telegraphLine) this.scene.remove(ob.telegraphLine);
+      }
+      this.obstacles = [];
+      for (const c of this.collectibles) {
+        this.scene.remove(c.mesh);
+      }
+      this.collectibles = [];
+      for (const p of this.particles) {
+        this.scene.remove(p.mesh);
+      }
+      this.particles = [];
+      for (const t of this.trailDots) {
+        this.scene.remove(t.mesh);
+      }
+      this.trailDots = [];
+      if (this.checkpointGate) {
+        this.scene.remove(this.checkpointGate.mesh);
+        this.checkpointGate = null;
+      }
+    }
+
     startRun() {
       window.soundEngine.unlock();
       window.soundEngine.click();
+      this.clearDynamicEntities();
       const mults = this.getUpgradeMultipliers();
 
       this.state = 'playing';
@@ -237,8 +527,9 @@
       this.prevBiomeIdx = 0;
       this.biomeBlend = 1;
       this.cycle = 1;
+      this.applyBiomeVisuals(1, true);
 
-      this.baseSpeed = 315;
+      this.baseSpeed = 48;
       this.speed = this.baseSpeed;
       this.distance = 0;
       this.missionDistAccum = 0;
@@ -249,7 +540,6 @@
       this.lastCheckpointDist = 0;
       this.checkpointSpan = 500;
       this.nextCheckpointDist = 500;
-      this.checkpointGate = null;
       this.multiplier = 1.0;
       this.combo = 0;
       this.comboTimer = 0;
@@ -257,31 +547,28 @@
       this.xpAccum = 0;
 
       this.jet = {
-        x: Math.min(this.width * 0.22, 220),
-        y: this.height * 0.5,
+        x: 0,
+        y: 5.5,
         vx: 0,
         vy: 0,
-        tilt: 0,
+        roll: 0,
+        pitch: 0,
+        yaw: 0,
         hull: 3,
         maxHull: 3,
         shields: mults.startShield,
-        invuln: 1.2,
+        invuln: 1.25,
         boost: 100,
         boostTimer: 0,
         magnetTimer: 0,
       };
+      this.refreshJetModel();
 
-      this.obstacles = [];
-      this.collectibles = [];
-      this.particles = [];
-      this.trail = [];
-      this.floatingTexts = [];
       this.spawnTimer = 0.9;
-      this.collectibleTimer = 0.5;
+      this.collectibleTimer = 0.6;
       this.shake = 0;
-      this.flashAlpha = 0.22;
-      this.flashColor = '#ffffff';
       this.pointerActive = false;
+      this.triggerFlash('#ffffff', 0.22);
 
       this.save.data.totalFlights += 1;
       this.save.save();
@@ -290,15 +577,15 @@
     }
 
     returnToMenu() {
+      this.clearDynamicEntities();
       this.state = 'menu';
-      this.obstacles = [];
-      this.collectibles = [];
-      this.checkpointGate = null;
-      this.floatingTexts = [];
-      this.trail = [];
-      this.jet.x = this.width > 700 ? this.width * 0.67 : this.width * 0.5;
-      this.jet.y = this.width > 700 ? this.height * 0.45 : this.height * 0.26;
-      this.jet.tilt = 0;
+      this.jet.x = 4.5;
+      this.jet.y = 6.2;
+      this.jet.roll = 0;
+      this.jet.pitch = 0;
+      this.jet.yaw = 0;
+      this.jet.shields = this.getActiveJet().perks.startShield;
+      this.refreshJetModel();
       this.pointerActive = false;
       this.cb.onStateChange?.(this.state);
     }
@@ -320,14 +607,13 @@
       if (this.state !== 'playing') return;
       if (this.jet.boost < 40 || this.jet.boostTimer > 0) return;
       this.jet.boost = Math.max(0, this.jet.boost - 45);
-      this.jet.boostTimer = 2.1;
-      this.jet.invuln = Math.max(this.jet.invuln, 2.15);
-      this.shake = Math.max(this.shake, 7);
-      this.flashAlpha = 0.16;
-      this.flashColor = '#fbbf24';
+      this.jet.boostTimer = 2.2;
+      this.jet.invuln = Math.max(this.jet.invuln, 2.25);
+      this.shake = Math.max(this.shake, 0.45);
+      this.triggerFlash('#fbbf24', 0.16);
       window.soundEngine.boost();
-      this.spawnFloatingText(this.jet.x + 12, this.jet.y - 34, 'AFTERBURNER!', '#fbbf24');
-      this.emitBurst(this.jet.x - 22, this.jet.y, 18, '#ff8a3d', 220);
+      this.cb.onToast?.('AFTERBURNER BOOST!', 'gold');
+      this.emitBurst(this.jet.x, this.jet.y, 1.8, 16, 0xff8a3d, 16);
     }
 
     startLoop() {
@@ -339,7 +625,7 @@
         if (this.state === 'playing' || this.state === 'menu') {
           this.update(dt);
         }
-        this.render();
+        this.renderScene();
         this.rafId = requestAnimationFrame(tick);
       };
       this.rafId = requestAnimationFrame(tick);
@@ -348,30 +634,54 @@
     update(dt) {
       if (this.biomeBlend < 1) {
         this.biomeBlend = Math.min(1, this.biomeBlend + dt * 0.65);
+        this.applyBiomeVisuals(this.biomeBlend, false);
       }
-      if (this.flashAlpha > 0) this.flashAlpha = Math.max(0, this.flashAlpha - dt * 1.4);
-      if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 28);
+      if (this.flashAlpha > 0) {
+        this.flashAlpha = Math.max(0, this.flashAlpha - dt * 1.4);
+        if (this.flashEl) this.flashEl.style.opacity = String(this.flashAlpha);
+      }
+      if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 1.8);
 
       if (this.state === 'menu') {
-        this.scrollDist += 120 * dt;
-        this.jet.x = this.width > 700 ? this.width * 0.67 : this.width * 0.5;
-        const baseY = this.width > 700 ? this.height * 0.45 : this.height * 0.25;
-        this.jet.y = baseY + Math.sin(this.time * 1.4) * 24;
-        this.jet.tilt = Math.cos(this.time * 1.4) * 0.08;
-        this.updateCloudsAndWeather(dt, 120);
-        this.updateTrail(dt, 120);
+        this.refreshJetModel();
+        this.speed = 26;
+        this.scrollDist += this.speed * dt;
+        this.updateWorldScroll(dt);
+
+        // Hero cruising showcase positioned clearly on the right open sky
+        const isNarrow = this.width < 760;
+        this.jet.x = isNarrow ? 0 : 4.2;
+        this.jet.y = (isNarrow ? 8.2 : 6.1) + Math.sin(this.time * 1.35) * 0.55;
+        this.jet.roll = Math.sin(this.time * 0.9) * 0.16 - 0.34;
+        this.jet.pitch = Math.cos(this.time * 1.35) * 0.06 + 0.08;
+        this.jet.yaw = 0.62;
+
+        this.jetObj.group.visible = true;
+        this.jetObj.group.position.set(this.jet.x, this.jet.y, 0);
+        this.jetObj.group.rotation.order = 'YXZ';
+        this.jetObj.group.rotation.set(this.jet.pitch, this.jet.yaw, this.jet.roll);
+        this.jetObj.update(this.time, false, this.getActiveJet().perks.startShield > 0);
+        this.shadowDisc.position.set(this.jet.x, -0.35, 0);
+        this.shadowDisc.scale.setScalar(clamp(1.2 - this.jet.y * 0.05, 0.45, 1));
+        this.magnetRing.visible = false;
+        this.speedLines.visible = false;
+
+        this.camera.fov = lerp(this.camera.fov, 54, dt * 4);
+        this.camera.updateProjectionMatrix();
+        this.camera.position.set(isNarrow ? 0 : 0.2, isNarrow ? 9.4 : 8.2, isNarrow ? 11.5 : 10.4);
+        this.camera.lookAt(isNarrow ? 0 : 1.2, isNarrow ? 6.0 : 4.8, -14);
         return;
       }
 
       // Active flight speed scaling
       const mults = this.getUpgradeMultipliers();
-      const diffScale = 1 + Math.min(1.5, this.checkpoints * 0.075);
-      const targetSpeed = this.baseSpeed * diffScale * (this.jet.boostTimer > 0 ? 1.52 : 1);
+      const diffScale = 1 + Math.min(1.35, this.checkpoints * 0.08);
+      const targetSpeed = this.baseSpeed * diffScale * (this.jet.boostTimer > 0 ? 1.56 : 1);
       this.speed = lerp(this.speed, targetSpeed, dt * 4);
       this.scrollDist += this.speed * dt;
 
-      // Update distance, score & passive XP
-      const deltaMeters = (this.speed * dt) / 9.2;
+      // Distance, Score, and passive XP
+      const deltaMeters = this.speed * dt * 0.72;
       this.distance += deltaMeters;
       this.missionDistAccum += deltaMeters;
       if (this.missionDistAccum >= 25) {
@@ -395,70 +705,119 @@
       if (this.jet.boostTimer > 0) this.jet.boostTimer = Math.max(0, this.jet.boostTimer - dt);
       if (this.jet.magnetTimer > 0) this.jet.magnetTimer = Math.max(0, this.jet.magnetTimer - dt);
       this.jet.boost = Math.min(100, this.jet.boost + dt * 9.5 * mults.boostRate);
-
       if (this.comboTimer > 0) {
         this.comboTimer -= dt;
         if (this.comboTimer <= 0) this.combo = 0;
       }
 
-      // Player steering (keyboard + smooth pointer drag)
-      const moveSpeed = 390 * mults.handling;
-      let inputX = 0;
-      let inputY = 0;
-      if (this.keys.has('arrowup') || this.keys.has('w')) inputY -= 1;
-      if (this.keys.has('arrowdown') || this.keys.has('s')) inputY += 1;
-      if (this.keys.has('arrowleft') || this.keys.has('a')) inputX -= 1;
-      if (this.keys.has('arrowright') || this.keys.has('d')) inputX += 1;
+      // 3D Steering (X left/right + Y up/down)
+      const moveSpeed = 16.5 * mults.handling;
+      let ix = 0;
+      let iy = 0;
+      if (this.keys.has('arrowleft') || this.keys.has('a')) ix -= 1;
+      if (this.keys.has('arrowright') || this.keys.has('d')) ix += 1;
+      if (this.keys.has('arrowup') || this.keys.has('w')) iy += 1;
+      if (this.keys.has('arrowdown') || this.keys.has('s')) iy -= 1;
 
-      if (inputY !== 0 || inputX !== 0) {
-        const mag = Math.hypot(inputX, inputY);
-        this.jet.vx = lerp(this.jet.vx, (inputX / mag) * moveSpeed * 0.65, dt * 11);
-        this.jet.vy = lerp(this.jet.vy, (inputY / mag) * moveSpeed, dt * 12);
+      if (ix !== 0 || iy !== 0) {
+        const len = Math.hypot(ix, iy);
+        this.jet.vx = lerp(this.jet.vx, (ix / len) * moveSpeed, dt * 10);
+        this.jet.vy = lerp(this.jet.vy, (iy / len) * moveSpeed * 0.85, dt * 10);
       } else if (this.pointerActive) {
-        const dx = clamp(this.pointerX - this.jet.x, -160, 160);
-        const dy = clamp(this.pointerY - this.jet.y, -180, 180);
-        this.jet.vx = lerp(this.jet.vx, dx * 4.5, dt * 10);
-        this.jet.vy = lerp(this.jet.vy, dy * 6.8, dt * 12);
+        const tx = clamp(this.pointerNormX * this.boundX * 1.15, -this.boundX, this.boundX);
+        const ty = clamp(lerp(this.maxY, this.minY, (this.pointerNormY + 1) / 2), this.minY, this.maxY);
+        this.jet.vx = lerp(this.jet.vx, (tx - this.jet.x) * 6.5, dt * 11);
+        this.jet.vy = lerp(this.jet.vy, (ty - this.jet.y) * 6.5, dt * 11);
       } else {
         this.jet.vx = lerp(this.jet.vx, 0, dt * 8);
         this.jet.vy = lerp(this.jet.vy, 0, dt * 8);
       }
 
-      this.jet.x = clamp(this.jet.x + this.jet.vx * dt, 62, Math.min(this.width * 0.45, 420));
-      this.jet.y = clamp(this.jet.y + this.jet.vy * dt, 58, this.height - 52);
-      this.jet.tilt = lerp(this.jet.tilt, clamp(this.jet.vy / 560, -0.45, 0.45), dt * 12);
+      this.jet.x = clamp(this.jet.x + this.jet.vx * dt, -this.boundX, this.boundX);
+      this.jet.y = clamp(this.jet.y + this.jet.vy * dt, this.minY, this.maxY);
 
-      this.updateCloudsAndWeather(dt, this.speed);
-      this.updateTrail(dt, this.speed);
+      // Dynamic banking roll, pitch, yaw
+      this.jet.roll = lerp(this.jet.roll, clamp(-this.jet.vx * 0.048, -0.78, 0.78), dt * 12);
+      this.jet.pitch = lerp(this.jet.pitch, clamp(this.jet.vy * 0.036, -0.45, 0.45), dt * 12);
+      this.jet.yaw = lerp(this.jet.yaw, clamp(-this.jet.vx * 0.015, -0.22, 0.22), dt * 10);
 
-      // Spawn checkpoint gate right before reaching target distance
-      if (!this.checkpointGate && this.distance >= this.nextCheckpointDist - 36) {
-        this.checkpointGate = {
-          x: this.width + 80,
-          passed: false,
-        };
+      // Update player mesh & invulnerability blink
+      const blink = this.jet.invuln > 0 && this.jet.boostTimer <= 0 && Math.floor(this.time * 18) % 2 === 0;
+      this.jetObj.group.visible = !blink;
+      this.jetObj.group.position.set(this.jet.x, this.jet.y, 0);
+      this.jetObj.group.rotation.order = 'YXZ';
+      this.jetObj.group.rotation.set(this.jet.pitch, this.jet.yaw, this.jet.roll);
+      this.jetObj.update(this.time, this.jet.boostTimer > 0, this.jet.shields > 0);
+
+      this.shadowDisc.position.set(this.jet.x, -0.32, 0);
+      const shScale = clamp(1.35 - this.jet.y * 0.06, 0.42, 1.15);
+      this.shadowDisc.scale.setScalar(shScale);
+
+      this.magnetRing.visible = this.jet.magnetTimer > 0;
+      if (this.jet.magnetTimer > 0) {
+        this.magnetRing.position.set(this.jet.x, this.jet.y, 0);
+        this.magnetRing.rotation.z = this.time * 2.5;
+        this.magnetRing.scale.setScalar(1 + Math.sin(this.time * 8) * 0.08);
+      }
+
+      // Dynamic 3D chase camera
+      const targetFov = this.jet.boostTimer > 0 ? 77 : 62;
+      this.camera.fov = lerp(this.camera.fov, targetFov, dt * 6);
+      this.camera.updateProjectionMatrix();
+
+      const sx = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
+      const sy = this.shake > 0.01 ? (Math.random() - 0.5) * this.shake : 0;
+      this.camera.position.set(
+        lerp(this.camera.position.x, this.jet.x * 0.48, dt * 8) + sx,
+        lerp(this.camera.position.y, this.jet.y * 0.62 + 4.4, dt * 8) + sy,
+        this.jet.boostTimer > 0 ? 10.2 : 11.4
+      );
+      this.camera.lookAt(this.jet.x * 0.28, this.jet.y * 0.42 + 0.6, -34);
+      this.camera.rotation.z = lerp(this.camera.rotation.z, clamp(-this.jet.vx * 0.008, -0.14, 0.14), dt * 6);
+
+      // Speed lines during Afterburner boost
+      this.speedLines.visible = this.jet.boostTimer > 0;
+      if (this.jet.boostTimer > 0) {
+        for (const l of this.speedLines.children) {
+          l.position.z += this.speed * 2.2 * dt;
+          if (l.position.z > 14) l.position.z = -120;
+        }
+      }
+
+      this.updateWorldScroll(dt);
+      this.updateTrail(dt);
+
+      // Spawn checkpoint portal ahead of target distance
+      if (!this.checkpointGate && this.distance >= this.nextCheckpointDist - 78) {
+        const mesh = createCheckpointPortal();
+        mesh.position.set(0, 0, -148);
+        this.scene.add(mesh);
+        this.checkpointGate = { mesh, z: -148, passed: false };
       }
 
       // Spawn obstacles
       this.spawnTimer -= dt;
-      if (this.spawnTimer <= 0 && (!this.checkpointGate || this.checkpointGate.x > this.width + 30)) {
+      if (this.spawnTimer <= 0 && (!this.checkpointGate || this.checkpointGate.z > -115)) {
         this.spawnObstaclePattern();
-        const baseInterval = Math.max(0.68, 1.48 - this.checkpoints * 0.055);
-        this.spawnTimer = baseInterval * (0.88 + Math.random() * 0.28);
+        const baseInt = Math.max(0.58, 1.32 - this.checkpoints * 0.055);
+        this.spawnTimer = baseInt * (0.86 + Math.random() * 0.28);
       }
 
       // Spawn collectibles
       this.collectibleTimer -= dt;
       if (this.collectibleTimer <= 0) {
         this.spawnCollectiblePattern();
-        this.collectibleTimer = 1.6 + Math.random() * 1.1;
+        this.collectibleTimer = 1.4 + Math.random() * 0.9;
       }
 
-      // Update checkpoint gate
+      // Move checkpoint portal
       if (this.checkpointGate) {
-        this.checkpointGate.x -= this.speed * dt;
-        if (!this.checkpointGate.passed && this.checkpointGate.x <= this.jet.x + 14) {
+        this.checkpointGate.z += this.speed * dt;
+        this.checkpointGate.mesh.position.z = this.checkpointGate.z;
+        this.checkpointGate.mesh.userData.ring.rotation.z = this.time * 1.4;
+        if (!this.checkpointGate.passed && this.checkpointGate.z >= -0.8) {
           this.checkpointGate.passed = true;
+          this.scene.remove(this.checkpointGate.mesh);
           this.checkpointGate = null;
           this.reachCheckpoint();
           return;
@@ -468,93 +827,146 @@
       this.updateObstacles(dt);
       this.updateCollectibles(dt, mults);
       this.updateParticles(dt);
-      this.updateFloatingTexts(dt);
 
       this.cb.onHudUpdate?.(this.getHudSnapshot());
     }
 
-    updateCloudsAndWeather(dt, spd) {
-      for (const c of this.clouds) {
-        c.x -= spd * c.speed * dt;
-        if (c.x + c.w < -40) {
-          c.x = this.width + 40 + Math.random() * 140;
-          c.y = 45 + Math.random() * (this.height * 0.68);
+    updateWorldScroll(dt) {
+      // Seamless terrain wrap
+      for (const tile of this.terrainTiles) {
+        tile.position.z += this.speed * dt;
+        if (tile.position.z > 180) {
+          tile.position.z -= 360;
         }
       }
-      const biome = BIOMES[this.biomeIdx];
-      for (const p of this.weatherParts) {
-        if (biome.weather === 'rain') {
-          p.x -= (spd * 0.55 + p.speed) * dt;
-          p.y += (340 + p.speed) * dt;
-        } else if (biome.weather === 'snow') {
-          p.x -= (spd * 0.25 + Math.sin(this.time + p.size) * 20) * dt;
-          p.y += (65 + p.size * 22) * dt;
-        } else {
-          p.x -= (spd * 0.35 + p.speed * 0.4) * dt;
-          p.y += Math.sin(this.time * 2 + p.x * 0.01) * 18 * dt;
+
+      // Flanking scenery wrap
+      for (const s of this.scenery) {
+        s.position.z += this.speed * dt;
+        if (s.position.z > 18) {
+          s.position.z -= 210;
         }
-        if (p.x < -20) p.x = this.width + 20;
-        if (p.y > this.height + 20) p.y = -20;
-        if (p.y < -20) p.y = this.height + 20;
+      }
+
+      // Clouds
+      for (const c of this.clouds) {
+        c.position.z += this.speed * 0.42 * dt;
+        if (c.position.z > 22) {
+          c.position.z = -180 - Math.random() * 30;
+          const side = Math.random() < 0.5 ? -1 : 1;
+          c.position.x = side * (12 + Math.random() * 44);
+        }
+      }
+
+      // Weather particles
+      const biome = BIOMES[this.biomeIdx];
+      const pos = this.weatherPoints.geometry.attributes.position;
+      for (let i = 0; i < pos.count; i++) {
+        let wy = pos.getY(i);
+        let wz = pos.getZ(i) + this.speed * 0.9 * dt;
+        if (biome.weather === 'rain') wy -= 28 * dt;
+        else if (biome.weather === 'snow') wy -= 6 * dt;
+        else wy += Math.sin(this.time * 2 + i) * 1.2 * dt;
+
+        if (wz > 14) wz = -140;
+        if (wy < -1) wy = 24;
+        if (wy > 25) wy = 1;
+        pos.setY(i, wy);
+        pos.setZ(i, wz);
+      }
+      pos.needsUpdate = true;
+
+      if (this.auroraMat.opacity > 0.01) {
+        this.aurora.position.x = Math.sin(this.time * 0.25) * 12;
       }
     }
 
-    updateTrail(dt, spd) {
-      const jet = this.getActiveJet();
-      if (Math.random() < 0.85) {
-        this.trail.push({
-          x: this.jet.x - 24,
-          y: this.jet.y + (Math.random() - 0.5) * 4,
-          life: 1,
-          size: this.jet.boostTimer > 0 ? 6.5 : 3.6,
-          color: this.jet.boostTimer > 0 ? '#fbbf24' : jet.flame,
+    updateTrail(dt) {
+      const jetDef = this.getActiveJet();
+      const color = this.jet.boostTimer > 0 ? 0xfbbf24 : parseInt(jetDef.flame.replace('#', ''), 16);
+      const offsets = jetDef.shape === 'twin' || jetDef.shape === 'apex' ? [-1.9, 1.9] : [-1.85, 1.85];
+      if (Math.random() < 0.72) {
+        offsets.forEach((ox) => {
+          const m = new THREE.Mesh(
+            new THREE.BoxGeometry(0.12, 0.12, 0.65),
+            new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.6 })
+          );
+          m.position.set(this.jet.x + ox * Math.cos(this.jet.roll), this.jet.y + ox * Math.sin(this.jet.roll), 1.4);
+          this.scene.add(m);
+          this.trailDots.push({ mesh: m, life: 1 });
         });
       }
-      for (let i = this.trail.length - 1; i >= 0; i--) {
-        const t = this.trail[i];
-        t.x -= spd * 0.85 * dt;
-        t.life -= dt * (this.jet.boostTimer > 0 ? 2.4 : 2.9);
-        if (t.life <= 0) this.trail.splice(i, 1);
+      for (let i = this.trailDots.length - 1; i >= 0; i--) {
+        const t = this.trailDots[i];
+        t.mesh.position.z += this.speed * 0.9 * dt;
+        t.life -= dt * 2.8;
+        t.mesh.material.opacity = Math.max(0, t.life * 0.55);
+        t.mesh.scale.setScalar(Math.max(0.1, t.life));
+        if (t.life <= 0) {
+          this.scene.remove(t.mesh);
+          this.trailDots.splice(i, 1);
+        }
       }
     }
 
     spawnObstaclePattern() {
       const cp = this.checkpoints;
+      const b = BIOMES[this.biomeIdx];
+      const mainHex = parseInt(b.obstacleMain.replace('#', ''), 16);
+      const edgeHex = parseInt(b.obstacleEdge.replace('#', ''), 16);
       const roll = Math.random();
-      const topPad = 68;
-      const botPad = 66;
-      const playH = this.height - topPad - botPad;
+      const spawnZ = -152;
 
-      // Unlock more obstacle types smoothly as checkpoints rise
-      if (cp >= 2 && roll < 0.2) {
-        // Telegraphed heat-seeker drone missile
-        const y = topPad + 30 + Math.random() * (playH - 60);
+      if (cp >= 2 && roll < 0.18) {
+        // Telegraphed missile lane!
+        const x = (Math.random() * 2 - 1) * (this.boundX - 1.5);
+        const y = this.minY + 0.8 + Math.random() * (this.maxY - this.minY - 1.6);
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([
+          new THREE.Vector3(x, y, 8),
+          new THREE.Vector3(x, y, -165),
+        ]);
+        const lineMat = new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.85 });
+        const line = new THREE.Line(lineGeo, lineMat);
+        this.scene.add(line);
+        const mesh = createObstacleMesh('missile', {}, mainHex, edgeHex);
+        mesh.position.set(x, y, spawnZ);
+        mesh.visible = false;
+        this.scene.add(mesh);
         this.obstacles.push({
           kind: 'missile',
-          x: this.width + 40,
+          mesh,
+          telegraphLine: line,
+          telegraph: 0.85,
+          x,
           y,
-          w: 48,
-          h: 18,
-          telegraph: 0.72,
-          vx: this.speed * 1.48,
+          z: spawnZ,
+          r: 1.35,
+          vz: this.speed * 1.65,
           nearMissed: false,
         });
         return;
       }
 
       if (cp >= 1 && roll < 0.42) {
-        // Bobbing spiked sky mine cluster
-        const count = cp >= 4 && Math.random() < 0.5 ? 2 : 1;
+        // Floating spiked sky mine cluster
+        const count = cp >= 3 ? 2 : 1;
         for (let i = 0; i < count; i++) {
-          const y = topPad + 40 + Math.random() * (playH - 80);
+          const x = (Math.random() * 2 - 1) * (this.boundX - 1.4);
+          const y = this.minY + 1 + Math.random() * (this.maxY - this.minY - 2);
+          const r = 1.2 + Math.random() * 0.45;
+          const mesh = createObstacleMesh('mine', { r }, mainHex, edgeHex);
+          mesh.position.set(x, y, spawnZ - i * 14);
+          this.scene.add(mesh);
           this.obstacles.push({
             kind: 'mine',
-            x: this.width + 50 + i * 95,
+            mesh,
+            x,
             baseY: y,
             y,
-            r: 22 + Math.random() * 6,
+            z: spawnZ - i * 14,
+            r,
             phase: Math.random() * Math.PI * 2,
-            amp: 28 + Math.random() * 34,
+            amp: 1.4 + Math.random() * 1.6,
             nearMissed: false,
           });
         }
@@ -562,29 +974,43 @@
       }
 
       if (cp >= 1 && roll < 0.62) {
-        // Laser gate with generous guaranteed safe gap
-        const gapH = Math.max(132, 186 - cp * 4.5);
-        const gapY = topPad + 20 + Math.random() * Math.max(40, playH - gapH - 40);
+        // Laser gate (vertical corridor OR horizontal altitude band)
+        const orientation = Math.random() < 0.5 ? 'vertical' : 'horizontal';
+        const gapSize = Math.max(5.8, 7.6 - cp * 0.18);
+        const gapCenter =
+          orientation === 'vertical'
+            ? (Math.random() * 2 - 1) * (this.boundX - gapSize * 0.65)
+            : this.minY + gapSize * 0.55 + Math.random() * (this.maxY - this.minY - gapSize * 1.1);
+        const mesh = createObstacleMesh('laser', { orientation, gapCenter, gapSize }, mainHex, edgeHex);
+        mesh.position.set(0, 0, spawnZ);
+        this.scene.add(mesh);
         this.obstacles.push({
           kind: 'laser',
-          x: this.width + 60,
-          w: 22,
-          gapY,
-          gapH,
+          mesh,
+          orientation,
+          gapCenter,
+          gapSize,
+          z: spawnZ,
           nearMissed: false,
         });
         return;
       }
 
       if (cp >= 3 && roll < 0.78) {
-        // Storm cloud bank with crackling lightning core
-        const y = topPad + 48 + Math.random() * (playH - 96);
+        // Storm cloud bank
+        const x = (Math.random() * 2 - 1) * (this.boundX - 2.2);
+        const y = this.minY + 1.8 + Math.random() * (this.maxY - this.minY - 2.6);
+        const mesh = createObstacleMesh('storm', {}, mainHex, edgeHex);
+        mesh.position.set(x, y, spawnZ);
+        this.scene.add(mesh);
         this.obstacles.push({
           kind: 'storm',
-          x: this.width + 80,
+          mesh,
+          x,
           y,
-          w: 118,
-          h: 58,
+          z: spawnZ,
+          w: 4.8,
+          h: 2.6,
           pulse: Math.random() * Math.PI * 2,
           nearMissed: false,
         });
@@ -593,86 +1019,83 @@
 
       if (cp >= 2 && roll < 0.9) {
         // Diagonal meteor
-        const startY = topPad + Math.random() * (playH * 0.4);
+        const x = (Math.random() * 2 - 1) * (this.boundX + 2);
+        const y = this.maxY + 2 + Math.random() * 4;
+        const r = 1.25 + Math.random() * 0.5;
+        const mesh = createObstacleMesh('meteor', { r }, mainHex, edgeHex);
+        mesh.position.set(x, y, spawnZ);
+        this.scene.add(mesh);
         this.obstacles.push({
           kind: 'meteor',
-          x: this.width + 50,
-          y: startY,
-          r: 18 + Math.random() * 8,
-          vy: 95 + Math.random() * 90,
-          vx: this.speed * 1.15,
-          rot: Math.random() * Math.PI * 2,
+          mesh,
+          x,
+          y,
+          z: spawnZ,
+          r,
+          vx: (Math.random() < 0.5 ? -1 : 1) * (2.5 + Math.random() * 2.5),
+          vy: -(3.2 + Math.random() * 2.4),
+          vz: this.speed * 1.22,
           nearMissed: false,
         });
         return;
       }
 
-      // Classic top or bottom sky pillar
-      const fromTop = Math.random() < 0.5;
-      const maxH = Math.min(playH * 0.56, 260 + cp * 8);
-      const h = 110 + Math.random() * (maxH - 110);
-      this.obstacles.push({
-        kind: 'pillar',
-        x: this.width + 50,
-        y: fromTop ? 0 : this.height - h,
-        w: 44 + Math.random() * 20,
-        h,
-        fromTop,
-        nearMissed: false,
-      });
+      // Towering sky pillar(s) — crisp classic dodge!
+      const count = cp >= 2 ? 2 : 1;
+      for (let i = 0; i < count; i++) {
+        const w = 2.6 + Math.random() * 1.8;
+        const fromTop = Math.random() < 0.25;
+        const h = fromTop ? 5.5 + Math.random() * 4.5 : 8.5 + Math.random() * 6.5;
+        const x = (Math.random() * 2 - 1) * (this.boundX - 1.2);
+        const y = fromTop ? 14.2 - h / 2 : h / 2 - 0.8;
+        const mesh = createObstacleMesh('pillar', { w, h, fromTop }, mainHex, edgeHex);
+        mesh.position.set(x, y, spawnZ - i * 11);
+        this.scene.add(mesh);
+        this.obstacles.push({
+          kind: 'pillar',
+          mesh,
+          x,
+          y,
+          z: spawnZ - i * 11,
+          w,
+          h,
+          nearMissed: false,
+        });
+      }
     }
 
     spawnCollectiblePattern() {
-      const yCenter = 95 + Math.random() * (this.height - 190);
-      const r = Math.random();
+      const z0 = -148;
+      const cx = (Math.random() * 2 - 1) * (this.boundX - 2.4);
+      const cy = this.minY + 1.2 + Math.random() * (this.maxY - this.minY - 2.4);
+      const roll = Math.random();
 
-      if (r < 0.12) {
-        // Bonus Shield orb
-        this.collectibles.push({
-          kind: 'shield',
-          x: this.width + 40,
-          y: yCenter,
-          r: 15,
-          phase: Math.random() * Math.PI * 2,
-        });
-      } else if (r < 0.24) {
-        // Magnet orb
-        this.collectibles.push({
-          kind: 'magnet',
-          x: this.width + 40,
-          y: yCenter,
-          r: 15,
-          phase: Math.random() * Math.PI * 2,
-        });
-      } else if (r < 0.4) {
-        // Big XP star
-        this.collectibles.push({
-          kind: 'xp',
-          x: this.width + 40,
-          y: yCenter,
-          r: 13,
-          phase: Math.random() * Math.PI * 2,
-        });
+      if (roll < 0.12) {
+        this.addCollectible('shield', cx, cy, z0);
+      } else if (roll < 0.24) {
+        this.addCollectible('magnet', cx, cy, z0);
+      } else if (roll < 0.4) {
+        this.addCollectible('xp', cx, cy, z0);
       } else {
-        // Arc of 5 coins
-        const count = 5;
-        const amp = (Math.random() < 0.5 ? 1 : -1) * (24 + Math.random() * 28);
-        for (let i = 0; i < count; i++) {
-          this.collectibles.push({
-            kind: 'coin',
-            x: this.width + 40 + i * 44,
-            y: clamp(yCenter + Math.sin((i / (count - 1)) * Math.PI) * amp, 72, this.height - 72),
-            r: 11,
-            phase: i * 0.4,
-          });
+        // 3D arc line of 5 golden coins
+        for (let i = 0; i < 5; i++) {
+          const y = clamp(cy + Math.sin((i / 4) * Math.PI) * 1.8, this.minY + 0.6, this.maxY - 0.6);
+          this.addCollectible('coin', cx, y, z0 - i * 5.2);
         }
       }
+    }
+
+    addCollectible(kind, x, y, z) {
+      const mesh = createCollectibleMesh(kind);
+      mesh.position.set(x, y, z);
+      this.scene.add(mesh);
+      this.collectibles.push({ kind, mesh, x, y, z, phase: Math.random() * Math.PI * 2 });
     }
 
     updateObstacles(dt) {
       const jx = this.jet.x;
       const jy = this.jet.y;
-      const jr = 15; // Fair player hitbox radius slightly smaller than sprite
+      const jr = 1.15;
 
       for (let i = this.obstacles.length - 1; i >= 0; i--) {
         const ob = this.obstacles[i];
@@ -680,93 +1103,105 @@
         if (ob.kind === 'missile') {
           if (ob.telegraph > 0) {
             ob.telegraph -= dt;
-            // Gently track jet vertically during telegraph only
-            ob.y = lerp(ob.y, jy, dt * 1.9);
+            if (ob.telegraphLine) {
+              ob.telegraphLine.material.opacity = 0.25 + 0.65 * Math.abs(Math.sin(this.time * 28));
+            }
+            if (ob.telegraph <= 0) {
+              ob.mesh.visible = true;
+              if (ob.telegraphLine) {
+                this.scene.remove(ob.telegraphLine);
+                ob.telegraphLine = null;
+              }
+            }
             continue;
           }
-          ob.x -= ob.vx * dt;
+          ob.z += ob.vz * dt;
+          ob.mesh.position.z = ob.z;
         } else if (ob.kind === 'meteor') {
-          ob.x -= ob.vx * dt;
+          ob.x += ob.vx * dt;
           ob.y += ob.vy * dt;
-          ob.rot += dt * 4.5;
+          ob.z += ob.vz * dt;
+          ob.mesh.position.set(ob.x, ob.y, ob.z);
+          if (ob.mesh.userData.rock) {
+            ob.mesh.userData.rock.rotation.x += dt * 3.8;
+            ob.mesh.userData.rock.rotation.y += dt * 2.9;
+          }
         } else if (ob.kind === 'mine') {
-          ob.x -= this.speed * dt;
-          ob.y = clamp(ob.baseY + Math.sin(this.time * 2.6 + ob.phase) * ob.amp, 60, this.height - 60);
+          ob.z += this.speed * dt;
+          ob.y = clamp(ob.baseY + Math.sin(this.time * 2.8 + ob.phase) * ob.amp, this.minY + 0.4, this.maxY - 0.4);
+          ob.mesh.position.set(ob.x, ob.y, ob.z);
+          ob.mesh.rotation.y += dt * 1.4;
+          ob.mesh.rotation.x += dt * 0.9;
         } else if (ob.kind === 'storm') {
-          ob.x -= this.speed * dt;
-          ob.pulse += dt * 6;
+          ob.z += this.speed * dt;
+          ob.pulse += dt * 8;
+          ob.mesh.position.z = ob.z;
+          if (ob.mesh.userData.bolt) {
+            ob.mesh.userData.bolt.visible = Math.sin(ob.pulse) > 0.25;
+          }
         } else {
-          ob.x -= this.speed * dt;
+          ob.z += this.speed * dt;
+          ob.mesh.position.z = ob.z;
         }
 
-        // Remove offscreen
-        if (ob.x < -160 || ob.y > this.height + 120) {
+        if (ob.z > 16 || ob.y < -6) {
+          this.scene.remove(ob.mesh);
+          if (ob.telegraphLine) this.scene.remove(ob.telegraphLine);
           this.obstacles.splice(i, 1);
           continue;
         }
 
-        // Collision check
-        const hitDist = this.getObstacleDistance(ob, jx, jy);
-        if (hitDist <= jr) {
-          if (this.jet.boostTimer > 0) {
-            // Boost smashes through obstacles for bonus points!
-            this.score += 65 * this.multiplier;
-            this.emitBurst(ob.x, ob.kind === 'laser' ? jy : ob.y + (ob.h ? ob.h / 2 : 0), 14, '#fbbf24', 200);
-            this.spawnFloatingText(jx + 18, jy - 22, '+SHATTER', '#fbbf24');
-            this.obstacles.splice(i, 1);
-            continue;
+        // Only evaluate collision/near-miss when crossing the jet Z plane
+        if (Math.abs(ob.z) < 2.2) {
+          const dist = this.getObstacleDistance(ob, jx, jy);
+          if (dist <= jr) {
+            if (this.jet.boostTimer > 0) {
+              this.score += 65 * this.multiplier;
+              this.emitBurst(jx, jy, 0, 14, 0xfbbf24, 15);
+              this.cb.onToast?.('SHATTERED! +65', 'gold');
+              this.scene.remove(ob.mesh);
+              this.obstacles.splice(i, 1);
+              continue;
+            }
+            if (this.jet.invuln <= 0) {
+              this.handleDamage();
+              this.scene.remove(ob.mesh);
+              this.obstacles.splice(i, 1);
+              if (this.state === 'gameover') return;
+              continue;
+            }
+          } else if (!ob.nearMissed && dist < 3.4 && ob.z > -0.4) {
+            ob.nearMissed = true;
+            this.registerNearMiss();
           }
-          if (this.jet.invuln <= 0) {
-            this.handleDamage();
-            this.obstacles.splice(i, 1);
-            if (this.state === 'gameover') return;
-            continue;
-          }
-        } else if (!ob.nearMissed && hitDist < 48 && this.isObstaclePassingPlayer(ob, jx)) {
-          ob.nearMissed = true;
-          this.registerNearMiss(jx, jy);
         }
       }
     }
 
     getObstacleDistance(ob, px, py) {
-      if (ob.kind === 'mine' || ob.kind === 'meteor') {
+      if (ob.kind === 'mine' || ob.kind === 'meteor' || ob.kind === 'missile') {
         return Math.hypot(px - ob.x, py - ob.y) - ob.r;
       }
-      if (ob.kind === 'missile') {
+      if (ob.kind === 'pillar') {
         const cx = clamp(px, ob.x - ob.w / 2, ob.x + ob.w / 2);
         const cy = clamp(py, ob.y - ob.h / 2, ob.y + ob.h / 2);
         return Math.hypot(px - cx, py - cy);
       }
       if (ob.kind === 'storm') {
-        const cx = clamp(px, ob.x - ob.w * 0.42, ob.x + ob.w * 0.42);
-        const cy = clamp(py, ob.y - ob.h * 0.36, ob.y + ob.h * 0.36);
-        return Math.hypot(px - cx, py - cy);
-      }
-      if (ob.kind === 'pillar') {
-        const cx = clamp(px, ob.x, ob.x + ob.w);
-        const cy = clamp(py, ob.y, ob.y + ob.h);
+        const cx = clamp(px, ob.x - ob.w / 2, ob.x + ob.w / 2);
+        const cy = clamp(py, ob.y - ob.h / 2, ob.y + ob.h / 2);
         return Math.hypot(px - cx, py - cy);
       }
       if (ob.kind === 'laser') {
-        if (py > ob.gapY + 6 && py < ob.gapY + ob.gapH - 6) {
-          return 999; // Safe corridor
-        }
-        const cx = clamp(px, ob.x, ob.x + ob.w);
-        const cy = py <= ob.gapY + 6 ? clamp(py, 0, ob.gapY) : clamp(py, ob.gapY + ob.gapH, this.height);
-        return Math.hypot(px - cx, py - cy);
+        const val = ob.orientation === 'vertical' ? px : py;
+        const half = ob.gapSize / 2 - 0.35;
+        const diff = Math.abs(val - ob.gapCenter);
+        return diff < half ? 99 : Math.max(0, 1.5 - (diff - half));
       }
-      return 999;
+      return 99;
     }
 
-    isObstaclePassingPlayer(ob, px) {
-      if (ob.kind === 'pillar' || ob.kind === 'laser') {
-        return ob.x + ob.w * 0.5 < px + 18 && ob.x + ob.w * 0.5 > px - 28;
-      }
-      return ob.x < px + 18 && ob.x > px - 28;
-    }
-
-    registerNearMiss(jx, jy) {
+    registerNearMiss() {
       this.nearMisses += 1;
       this.combo += 1;
       this.comboTimer = 4.0;
@@ -777,33 +1212,36 @@
       this.awardXp(Math.round(14 * mults.xpMult), false);
       this.trackMission('nearMiss', 1);
       window.soundEngine.nearMiss();
-      this.spawnFloatingText(jx + 16, jy - 28, `NEAR MISS +${bonusScore}`, '#4cd4e8');
-      this.emitBurst(jx + 12, jy, 8, '#4cd4e8', 130);
+      this.emitBurst(this.jet.x, this.jet.y, 0.5, 8, 0x4cd4e8, 10);
     }
 
     updateCollectibles(dt, mults) {
-      const pullRadius = this.jet.magnetTimer > 0 ? Math.max(260, mults.magnetRadius * 2.6) : mults.magnetRadius;
+      const pullRadius = this.jet.magnetTimer > 0 ? Math.max(15, mults.magnetRadius * 2.5) : mults.magnetRadius;
       for (let i = this.collectibles.length - 1; i >= 0; i--) {
         const c = this.collectibles[i];
-        c.phase += dt * 4;
+        c.phase += dt * 3.5;
+        c.z += this.speed * dt;
         const dx = this.jet.x - c.x;
         const dy = this.jet.y - c.y;
-        const dist = Math.hypot(dx, dy);
+        const dz = -c.z;
+        const dist = Math.hypot(dx, dy, dz);
 
-        if (dist < pullRadius && dist > 1) {
-          const pull = (this.jet.magnetTimer > 0 ? 640 : 420) * dt;
-          c.x += (dx / dist) * pull;
-          c.y += (dy / dist) * pull;
-        } else {
-          c.x -= this.speed * dt;
+        if (dist < pullRadius && c.z < 4 && c.z > -32) {
+          const pull = (this.jet.magnetTimer > 0 ? 34 : 20) * dt;
+          c.x += (dx / Math.max(0.5, dist)) * pull;
+          c.y += (dy / Math.max(0.5, dist)) * pull;
         }
 
-        if (c.x < -50) {
+        c.mesh.position.set(c.x, c.y + Math.sin(c.phase) * 0.25, c.z);
+        c.mesh.rotation.y += dt * 2.8;
+
+        if (c.z > 14) {
+          this.scene.remove(c.mesh);
           this.collectibles.splice(i, 1);
           continue;
         }
 
-        if (dist < c.r + 22) {
+        if (dist < 2.25) {
           if (c.kind === 'coin') {
             this.combo += 1;
             this.comboTimer = 3.5;
@@ -814,25 +1252,26 @@
             this.awardXp(Math.round(6 * mults.xpMult), false);
             this.trackMission('coins', 1);
             window.soundEngine.coin(this.combo);
-            this.emitBurst(c.x, c.y, 7, '#f6c453', 110);
+            this.emitBurst(c.x, c.y, 0, 7, 0xf6c453, 9);
           } else if (c.kind === 'xp') {
             const gain = Math.round(42 * mults.xpMult);
             this.awardXp(gain, false);
             this.score += Math.round(60 * this.multiplier);
             window.soundEngine.powerup();
-            this.spawnFloatingText(c.x, c.y - 16, `+${gain} XP`, '#4cd4e8');
-            this.emitBurst(c.x, c.y, 12, '#4cd4e8', 150);
+            this.cb.onToast?.(`+${gain} XP`, 'cyan');
+            this.emitBurst(c.x, c.y, 0, 11, 0x4cd4e8, 11);
           } else if (c.kind === 'shield') {
-            this.jet.shields = Math.min(3, this.jet.shields + 1);
+            this.jet.shields = Math.min(4, this.jet.shields + 1);
             window.soundEngine.powerup();
-            this.spawnFloatingText(c.x, c.y - 16, '+1 SHIELD', '#4cd4e8');
-            this.emitBurst(c.x, c.y, 14, '#4cd4e8', 160);
+            this.cb.onToast?.('+1 AEGIS SHIELD', 'cyan');
+            this.emitBurst(c.x, c.y, 0, 11, 0x4cd4e8, 11);
           } else if (c.kind === 'magnet') {
             this.jet.magnetTimer = Math.max(this.jet.magnetTimer, 10);
             window.soundEngine.powerup();
-            this.spawnFloatingText(c.x, c.y - 16, 'MAGNET 10s', '#34d399');
-            this.emitBurst(c.x, c.y, 14, '#34d399', 160);
+            this.cb.onToast?.('MAGNET 10s', 'emerald');
+            this.emitBurst(c.x, c.y, 0, 11, 0x34d399, 11);
           }
+          this.scene.remove(c.mesh);
           this.collectibles.splice(i, 1);
         }
       }
@@ -845,28 +1284,31 @@
       this.checkpointSpan = Math.min(760, 500 + this.checkpoints * 25);
       this.nextCheckpointDist += this.checkpointSpan;
 
-      // Cross-fade into next biome!
       this.prevBiomeIdx = this.biomeIdx;
       this.biomeIdx = this.checkpoints % BIOMES.length;
       this.biomeBlend = 0;
       this.cycle = Math.floor(this.checkpoints / BIOMES.length) + 1;
 
       const mults = this.getUpgradeMultipliers();
-      // Base guaranteed checkpoint bonus
       const cpScore = Math.round(250 * this.multiplier * (1 + this.checkpoints * 0.12));
       this.score += cpScore;
       this.awardXp(Math.round((45 + this.checkpoints * 14) * mults.xpMult), false);
       this.trackMission('checkpoints', 1);
 
-      // Clear close dangerous obstacles for fair transition
-      this.obstacles = this.obstacles.filter((o) => o.x > this.jet.x + 260);
-      this.flashAlpha = 0.34;
-      this.flashColor = '#fde68a';
-      this.shake = 9;
-      this.emitBurst(this.jet.x + 20, this.jet.y, 28, '#fde68a', 260);
+      // Clear close incoming hazards cleanly
+      for (let i = this.obstacles.length - 1; i >= 0; i--) {
+        if (this.obstacles[i].z > -55) {
+          this.scene.remove(this.obstacles[i].mesh);
+          if (this.obstacles[i].telegraphLine) this.scene.remove(this.obstacles[i].telegraphLine);
+          this.obstacles.splice(i, 1);
+        }
+      }
+
+      this.triggerFlash('#fde68a', 0.34);
+      this.shake = 0.55;
+      this.emitBurst(this.jet.x, this.jet.y, 0, 26, 0xfde68a, 18);
       window.soundEngine.checkpoint();
 
-      // Prepare endless reward pick-1-of-3 modal
       this.currentRewards = generateCheckpointRewards(
         this.checkpoints,
         this.jet.hull,
@@ -875,10 +1317,9 @@
         mults.xpMult
       );
       this.state = 'checkpoint';
-      const nextBiome = this.getCurrentBiomeName();
       this.cb.onCheckpoint?.({
         number: this.checkpoints,
-        biomeName: nextBiome,
+        biomeName: this.getCurrentBiomeName(),
         bonusScore: cpScore,
         rewards: this.currentRewards,
       });
@@ -893,32 +1334,32 @@
       if (reward.id === 'credits') {
         this.runCredits += reward.value;
         this.save.data.credits += reward.value;
-        this.spawnFloatingText(this.jet.x + 16, this.jet.y - 26, `+${reward.value} CREDITS`, '#f6c453');
+        this.cb.onToast?.(`+${reward.value} Credits`, 'gold');
       } else if (reward.id === 'xp') {
         this.awardXp(reward.value, true);
-        this.spawnFloatingText(this.jet.x + 16, this.jet.y - 26, `+${reward.value} XP`, '#4cd4e8');
+        this.cb.onToast?.(`+${reward.value} XP`, 'cyan');
       } else if (reward.id === 'shield') {
         this.jet.shields = Math.min(4, this.jet.shields + 1);
-        this.spawnFloatingText(this.jet.x + 16, this.jet.y - 26, '+1 SHIELD', '#4cd4e8');
+        this.cb.onToast?.('+1 Shield Layer', 'cyan');
       } else if (reward.id === 'multiplier') {
         this.multiplier = Number((this.multiplier + reward.value).toFixed(1));
-        this.spawnFloatingText(this.jet.x + 16, this.jet.y - 26, `SCORE x${this.multiplier}`, '#ff8a3d');
+        this.cb.onToast?.(`Score Multiplier x${this.multiplier}`, 'gold');
       } else if (reward.id === 'magnet') {
         this.jet.magnetTimer = Math.max(this.jet.magnetTimer, reward.value);
-        this.spawnFloatingText(this.jet.x + 16, this.jet.y - 26, 'SUPER MAGNET!', '#34d399');
+        this.cb.onToast?.('Super Magnet Active!', 'emerald');
       } else if (reward.id === 'overcharge') {
         this.jet.boost = 100;
         this.jet.boostTimer = reward.value;
         this.jet.invuln = Math.max(this.jet.invuln, reward.value + 0.3);
         window.soundEngine.boost();
-        this.spawnFloatingText(this.jet.x + 16, this.jet.y - 26, 'OVERCHARGE!', '#fbbf24');
+        this.cb.onToast?.('Overcharge Burst!', 'gold');
       } else if (reward.id === 'repair') {
         this.jet.hull = Math.min(this.jet.maxHull, this.jet.hull + 1);
-        this.spawnFloatingText(this.jet.x + 16, this.jet.y - 26, '+1 HULL', '#34d399');
+        this.cb.onToast?.('+1 Hull Repaired', 'emerald');
       }
 
       this.save.save();
-      this.jet.invuln = Math.max(this.jet.invuln, 1.4);
+      this.jet.invuln = Math.max(this.jet.invuln, 1.5);
       this.state = 'playing';
       this.lastFrame = performance.now();
       this.cb.onStateChange?.(this.state);
@@ -928,22 +1369,20 @@
     handleDamage() {
       if (this.jet.shields > 0) {
         this.jet.shields -= 1;
-        this.jet.invuln = 1.6;
-        this.shake = 12;
-        this.flashAlpha = 0.25;
-        this.flashColor = '#4cd4e8';
+        this.jet.invuln = 1.65;
+        this.shake = 0.72;
+        this.triggerFlash('#4cd4e8', 0.28);
         window.soundEngine.shieldBreak();
-        this.emitBurst(this.jet.x, this.jet.y, 22, '#4cd4e8', 220);
-        this.spawnFloatingText(this.jet.x, this.jet.y - 26, 'SHIELD BLOCKED', '#4cd4e8');
+        this.emitBurst(this.jet.x, this.jet.y, 0, 18, 0x4cd4e8, 16);
+        this.cb.onToast?.('SHIELD ABSORBED HIT', 'cyan');
         return;
       }
 
       this.jet.hull -= 1;
       this.combo = 0;
-      this.shake = 16;
-      this.flashAlpha = 0.32;
-      this.flashColor = '#f87171';
-      this.emitBurst(this.jet.x, this.jet.y, 26, '#ff6b35', 240);
+      this.shake = 0.95;
+      this.triggerFlash('#f87171', 0.35);
+      this.emitBurst(this.jet.x, this.jet.y, 0, 24, 0xff6b35, 18);
 
       if (this.jet.hull <= 0) {
         window.soundEngine.hit();
@@ -951,7 +1390,7 @@
       } else {
         this.jet.invuln = 1.85;
         window.soundEngine.hit();
-        this.spawnFloatingText(this.jet.x, this.jet.y - 26, 'HULL HIT!', '#f87171');
+        this.cb.onToast?.('HULL HIT!', 'gold');
       }
     }
 
@@ -980,13 +1419,13 @@
       });
     }
 
-    awardXp(amount, announce = false) {
+    awardXp(amount, announce) {
       if (amount <= 0) return;
       this.runXp += amount;
       const res = this.save.addXp(amount);
       if (res.levelsGained > 0) {
         window.soundEngine.levelUp();
-        this.cb.onToast?.(`LEVEL UP! LV ${res.level} (+${res.bonusCredits} Credits)`, 'cyan');
+        this.cb.onToast?.(`LEVEL UP! LV ${res.level} (+${res.bonusCredits} cr)`, 'cyan');
       } else if (announce) {
         this.save.save();
       }
@@ -1000,76 +1439,73 @@
       });
     }
 
-    emitBurst(x, y, count, color, speed = 160) {
+    emitBurst(x, y, z, count, colorHex, speed = 12) {
+      const mat = new THREE.MeshBasicMaterial({ color: colorHex });
+      const geom = new THREE.OctahedronGeometry(0.28, 0);
       for (let i = 0; i < count; i++) {
-        const ang = Math.random() * Math.PI * 2;
-        const spd = speed * (0.35 + Math.random() * 0.8);
+        const mesh = new THREE.Mesh(geom, mat);
+        mesh.position.set(x, y, z);
+        this.scene.add(mesh);
         this.particles.push({
-          x,
-          y,
-          vx: Math.cos(ang) * spd,
-          vy: Math.sin(ang) * spd,
+          mesh,
+          vx: (Math.random() - 0.5) * speed * 1.4,
+          vy: (Math.random() - 0.5) * speed * 1.4,
+          vz: (Math.random() - 0.5) * speed * 1.2,
           life: 1,
-          size: 2 + Math.random() * 3.5,
-          color,
         });
       }
-    }
-
-    spawnFloatingText(x, y, text, color = '#ffffff') {
-      this.floatingTexts.push({ x, y, text, color, life: 1 });
     }
 
     updateParticles(dt) {
       for (let i = this.particles.length - 1; i >= 0; i--) {
         const p = this.particles[i];
-        p.x += p.vx * dt;
-        p.y += p.vy * dt;
-        p.vx *= 0.94;
-        p.vy *= 0.94;
-        p.life -= dt * 1.9;
-        if (p.life <= 0) this.particles.splice(i, 1);
+        p.mesh.position.x += p.vx * dt;
+        p.mesh.position.y += p.vy * dt;
+        p.mesh.position.z += p.vz * dt;
+        p.mesh.rotation.x += dt * 6;
+        p.life -= dt * 1.8;
+        p.mesh.scale.setScalar(Math.max(0.05, p.life));
+        if (p.life <= 0) {
+          this.scene.remove(p.mesh);
+          this.particles.splice(i, 1);
+        }
       }
     }
 
-    updateFloatingTexts(dt) {
-      for (let i = this.floatingTexts.length - 1; i >= 0; i--) {
-        const ft = this.floatingTexts[i];
-        ft.y -= 44 * dt;
-        ft.life -= dt * 1.15;
-        if (ft.life <= 0) this.floatingTexts.splice(i, 1);
+    applyBiomeVisuals(t, forceSky = false) {
+      const a = BIOMES[this.prevBiomeIdx];
+      const b = BIOMES[this.biomeIdx];
+
+      this.terrainMat.color.copy(lerpColorObj(a.midMountain, b.midMountain, t));
+      this.sceneryMat.color.copy(lerpColorObj(a.nearRidge, b.nearRidge, t));
+      this.gridLineMat.color.copy(lerpColorObj(a.obstacleEdge, b.obstacleEdge, t));
+      this.scene.fog.color.copy(lerpColorObj(a.skyBottom, b.skyBottom, t));
+      this.sunDisc.material.color.copy(lerpColorObj(a.sunColor, b.sunColor, t));
+      this.sunHalo.material.color.copy(lerpColorObj(a.sunColor, b.sunColor, t));
+      this.hemiLight.color.copy(lerpColorObj(a.skyBottom, b.skyBottom, t));
+      this.hemiLight.groundColor.copy(lerpColorObj(a.nearRidge, b.nearRidge, t));
+      this.rimLight.color.copy(lerpColorObj(a.obstacleEdge, b.obstacleEdge, t));
+
+      this.starMat.opacity = lerp(a.stars, b.stars, t);
+      this.auroraMat.opacity = lerp(a.aurora ? 0.34 : 0, b.aurora ? 0.34 : 0, t);
+      this.cloudMat.opacity = lerp(a.stars > 0.7 ? 0.25 : 0.72, b.stars > 0.7 ? 0.25 : 0.72, t);
+      this.weatherMat.opacity = b.weather === 'rain' ? 0.55 : b.weather === 'snow' ? 0.75 : b.weather === 'dust' || b.weather === 'space' ? 0.48 : 0;
+
+      if (forceSky || this.time - this.lastSkyUpdate > 0.08) {
+        this.lastSkyUpdate = this.time;
+        updateSkyCanvas(
+          this.skyCanvas,
+          lerpRgbCss(a.skyTop, b.skyTop, t),
+          lerpRgbCss(a.skyMid, b.skyMid, t),
+          lerpRgbCss(a.skyBottom, b.skyBottom, t)
+        );
+        this.skyTex.needsUpdate = true;
       }
     }
 
     getCurrentBiomeName() {
       const b = BIOMES[this.biomeIdx];
       return this.cycle > 1 ? `${b.name} ${window.JET_DATA.toRoman(this.cycle)}` : b.name;
-    }
-
-    getBlendedBiome() {
-      const a = BIOMES[this.prevBiomeIdx];
-      const b = BIOMES[this.biomeIdx];
-      const t = this.biomeBlend;
-      return {
-        skyTop: lerpColor(a.skyTop, b.skyTop, t),
-        skyMid: lerpColor(a.skyMid, b.skyMid, t),
-        skyBottom: lerpColor(a.skyBottom, b.skyBottom, t),
-        sunColor: lerpColor(a.sunColor, b.sunColor, t),
-        sunGlow: b.sunGlow,
-        sunX: lerp(a.sunX, b.sunX, t),
-        sunY: lerp(a.sunY, b.sunY, t),
-        sunR: lerp(a.sunR, b.sunR, t),
-        farMountain: lerpColor(a.farMountain, b.farMountain, t),
-        midMountain: lerpColor(a.midMountain, b.midMountain, t),
-        nearRidge: lerpColor(a.nearRidge, b.nearRidge, t),
-        obstacleMain: lerpColor(a.obstacleMain, b.obstacleMain, t),
-        obstacleEdge: lerpColor(a.obstacleEdge, b.obstacleEdge, t),
-        obstacleGlow: b.obstacleGlow,
-        cloudColor: b.cloudColor,
-        stars: lerp(a.stars, b.stars, t),
-        aurora: b.aurora,
-        weather: b.weather,
-      };
     }
 
     getHudSnapshot() {
@@ -1098,508 +1534,8 @@
       };
     }
 
-    // ==================== Rendering ====================
-
-    render() {
-      const ctx = this.ctx;
-      const w = this.width;
-      const h = this.height;
-      const b = this.getBlendedBiome();
-
-      ctx.save();
-      if (this.shake > 0.4) {
-        ctx.translate((Math.random() - 0.5) * this.shake, (Math.random() - 0.5) * this.shake);
-      }
-
-      // 1. Sky gradient
-      const skyGrad = ctx.createLinearGradient(0, 0, 0, h);
-      skyGrad.addColorStop(0, b.skyTop);
-      skyGrad.addColorStop(0.55, b.skyMid);
-      skyGrad.addColorStop(1, b.skyBottom);
-      ctx.fillStyle = skyGrad;
-      ctx.fillRect(0, 0, w, h);
-
-      // 2. Stars
-      if (b.stars > 0.02) {
-        for (const s of this.stars) {
-          const alpha = b.stars * (0.45 + 0.55 * Math.sin(this.time * 2.2 + s.twinkle));
-          ctx.fillStyle = `rgba(255,255,255,${alpha.toFixed(3)})`;
-          ctx.beginPath();
-          ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-
-      // 3. Aurora ribbon
-      if (b.aurora) {
-        ctx.save();
-        ctx.globalAlpha = 0.24;
-        const ag = ctx.createLinearGradient(0, h * 0.12, w, h * 0.4);
-        ag.addColorStop(0, 'rgba(52, 211, 153, 0)');
-        ag.addColorStop(0.35, 'rgba(52, 211, 153, 0.9)');
-        ag.addColorStop(0.7, 'rgba(56, 189, 248, 0.85)');
-        ag.addColorStop(1, 'rgba(56, 189, 248, 0)');
-        ctx.strokeStyle = ag;
-        ctx.lineWidth = 46;
-        ctx.beginPath();
-        for (let x = -40; x <= w + 40; x += 40) {
-          const y = h * 0.22 + Math.sin(x * 0.0045 + this.time * 0.55) * 32;
-          if (x === -40) ctx.moveTo(x, y);
-          else ctx.lineTo(x, y);
-        }
-        ctx.stroke();
-        ctx.restore();
-      }
-
-      // 4. Sun / Moon
-      const sx = w * b.sunX;
-      const sy = h * b.sunY;
-      const halo = ctx.createRadialGradient(sx, sy, b.sunR * 0.3, sx, sy, b.sunR * 3.1);
-      halo.addColorStop(0, b.sunGlow);
-      halo.addColorStop(1, 'rgba(255,255,255,0)');
-      ctx.fillStyle = halo;
-      ctx.beginPath();
-      ctx.arc(sx, sy, b.sunR * 3.1, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = b.sunColor;
-      ctx.beginPath();
-      ctx.arc(sx, sy, b.sunR, 0, Math.PI * 2);
-      ctx.fill();
-
-      // 5. Parallax Clouds
-      ctx.fillStyle = b.cloudColor;
-      for (const c of this.clouds) {
-        ctx.globalAlpha = c.alpha * 0.85;
-        ctx.beginPath();
-        ctx.roundRect(c.x, c.y, c.w, c.h, c.h * 0.5);
-        ctx.arc(c.x + c.w * 0.32, c.y, c.h * 0.55, Math.PI, 0);
-        ctx.arc(c.x + c.w * 0.62, c.y + 2, c.h * 0.48, Math.PI, 0);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      // 6. Layered mountains / skyline silhouettes
-      this.drawMountainLayer(b.farMountain, h * 0.72, 62, 0.08, 0.0045);
-      if (b.weather === 'city') {
-        this.drawCitySilhouette(b.midMountain, h * 0.86, 0.16);
-      } else {
-        this.drawMountainLayer(b.midMountain, h * 0.81, 48, 0.18, 0.0075);
-      }
-      this.drawMountainLayer(b.nearRidge, h * 0.91, 28, 0.36, 0.012);
-
-      // 7. Weather particles
-      this.drawWeather(b);
-
-      // 8. Speed lines during boost
-      if (this.jet.boostTimer > 0) {
-        ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-        ctx.lineWidth = 1.6;
-        for (let i = 0; i < 16; i++) {
-          const lx = ((i * 197 - this.scrollDist * 2.4) % (w + 180) + (w + 180)) % (w + 180) - 90;
-          const ly = (i * 73 + 29) % h;
-          ctx.beginPath();
-          ctx.moveTo(lx, ly);
-          ctx.lineTo(lx + 72, ly);
-          ctx.stroke();
-        }
-      }
-
-      // 9. Checkpoint Gate
-      if (this.checkpointGate) {
-        this.drawCheckpointGate(this.checkpointGate.x);
-      }
-
-      // 10. Collectibles
-      this.drawCollectibles();
-
-      // 11. Obstacles
-      this.drawObstacles(b);
-
-      // 12. Contrail & particles
-      for (const t of this.trail) {
-        ctx.globalAlpha = Math.max(0, t.life * 0.6);
-        ctx.fillStyle = t.color;
-        ctx.beginPath();
-        ctx.arc(t.x, t.y, t.size * t.life, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      for (const p of this.particles) {
-        ctx.globalAlpha = Math.max(0, p.life);
-        ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size * p.life, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      ctx.globalAlpha = 1;
-
-      // 13. Player Jet
-      const blink = this.jet.invuln > 0 && this.jet.boostTimer <= 0 && Math.floor(this.time * 18) % 2 === 0;
-      if (!blink) {
-        ctx.save();
-        ctx.translate(this.jet.x, this.jet.y);
-        ctx.rotate(this.jet.tilt);
-        if (this.jet.magnetTimer > 0) {
-          ctx.strokeStyle = `rgba(52, 211, 153, ${0.28 + Math.sin(this.time * 8) * 0.14})`;
-          ctx.lineWidth = 2;
-          ctx.setLineDash([8, 8]);
-          ctx.beginPath();
-          ctx.arc(0, 0, 44, 0, Math.PI * 2);
-          ctx.stroke();
-          ctx.setLineDash([]);
-        }
-        const jetScale = this.state === 'menu'
-          ? (this.width < 520 ? 1.25 : 1.72)
-          : (this.width < 520 ? 0.92 : 1.08);
-        drawJet(ctx, this.getActiveJet(), this.time, jetScale, {
-          boosting: this.jet.boostTimer > 0,
-          shielded: this.jet.shields > 0,
-        });
-        ctx.restore();
-      }
-
-      // 14. Floating feedback text
-      ctx.font = '700 13px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      for (const ft of this.floatingTexts) {
-        ctx.globalAlpha = Math.max(0, ft.life);
-        ctx.fillStyle = 'rgba(0,0,0,0.5)';
-        ctx.fillText(ft.text, ft.x + 1, ft.y + 1);
-        ctx.fillStyle = ft.color;
-        ctx.fillText(ft.text, ft.x, ft.y);
-      }
-      ctx.globalAlpha = 1;
-
-      // 15. Transition flash overlay
-      if (this.flashAlpha > 0.01) {
-        ctx.fillStyle = this.flashColor;
-        ctx.globalAlpha = this.flashAlpha;
-        ctx.fillRect(0, 0, w, h);
-        ctx.globalAlpha = 1;
-      }
-
-      ctx.restore();
-    }
-
-    drawMountainLayer(color, baseY, amp, speedRatio, freq) {
-      const ctx = this.ctx;
-      const offset = this.scrollDist * speedRatio;
-      ctx.fillStyle = color;
-      ctx.beginPath();
-      ctx.moveTo(0, this.height);
-      const step = 34;
-      for (let x = 0; x <= this.width + step; x += step) {
-        const sample = (x + offset) * freq + this.mountainSeed;
-        const y =
-          baseY -
-          Math.abs(Math.sin(sample)) * amp -
-          Math.sin(sample * 2.1) * (amp * 0.35);
-        ctx.lineTo(x, y);
-      }
-      ctx.lineTo(this.width, this.height);
-      ctx.closePath();
-      ctx.fill();
-    }
-
-    drawCitySilhouette(color, baseY, speedRatio) {
-      const ctx = this.ctx;
-      const bWidth = 48;
-      const offset = (this.scrollDist * speedRatio) % bWidth;
-      const startIdx = Math.floor((this.scrollDist * speedRatio) / bWidth);
-      const count = Math.ceil(this.width / bWidth) + 2;
-
-      for (let i = 0; i < count; i++) {
-        const seed = Math.sin((startIdx + i) * 12.9898) * 43758.5453;
-        const frac = seed - Math.floor(seed);
-        const bh = 38 + frac * 112;
-        const x = i * bWidth - offset;
-        const y = baseY - bh;
-        ctx.fillStyle = color;
-        ctx.fillRect(x, y, bWidth - 4, this.height - y);
-        // Subtle lit windows
-        ctx.fillStyle = 'rgba(246, 196, 83, 0.32)';
-        if (frac > 0.35) {
-          for (let wy = y + 10; wy < baseY - 12; wy += 16) {
-            ctx.fillRect(x + 8, wy, 5, 6);
-            ctx.fillRect(x + 22, wy, 5, 6);
-          }
-        }
-      }
-    }
-
-    drawWeather(b) {
-      const ctx = this.ctx;
-      if (b.weather === 'rain') {
-        ctx.strokeStyle = 'rgba(226, 232, 240, 0.34)';
-        ctx.lineWidth = 1.4;
-        for (const p of this.weatherParts) {
-          ctx.beginPath();
-          ctx.moveTo(p.x, p.y);
-          ctx.lineTo(p.x - 10, p.y + 18);
-          ctx.stroke();
-        }
-      } else if (b.weather === 'snow') {
-        ctx.fillStyle = 'rgba(248, 250, 252, 0.72)';
-        for (const p of this.weatherParts) {
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      } else if (b.weather === 'dust' || b.weather === 'space') {
-        ctx.fillStyle = b.weather === 'dust' ? 'rgba(254, 215, 170, 0.42)' : 'rgba(255, 255, 255, 0.45)';
-        for (const p of this.weatherParts) {
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, p.size * 0.7, 0, Math.PI * 2);
-          ctx.fill();
-        }
-      }
-    }
-
-    drawCheckpointGate(x) {
-      const ctx = this.ctx;
-      const g = ctx.createLinearGradient(x - 32, 0, x + 32, 0);
-      g.addColorStop(0, 'rgba(246, 196, 83, 0)');
-      g.addColorStop(0.5, 'rgba(246, 196, 83, 0.7)');
-      g.addColorStop(1, 'rgba(246, 196, 83, 0)');
-      ctx.fillStyle = g;
-      ctx.fillRect(x - 32, 0, 64, this.height);
-
-      ctx.strokeStyle = '#fde68a';
-      ctx.lineWidth = 3;
-      ctx.setLineDash([12, 10]);
-      ctx.beginPath();
-      ctx.moveTo(x, 0);
-      ctx.lineTo(x, this.height);
-      ctx.stroke();
-      ctx.setLineDash([]);
-
-      ctx.fillStyle = '#fde68a';
-      ctx.font = '700 13px "JetBrains Mono", monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(`CHECKPOINT ${this.checkpoints + 1}`, x, 86);
-    }
-
-    drawCollectibles() {
-      const ctx = this.ctx;
-      for (const c of this.collectibles) {
-        const bob = Math.sin(c.phase) * 3;
-        const y = c.y + bob;
-        ctx.save();
-        ctx.translate(c.x, y);
-
-        if (c.kind === 'coin') {
-          ctx.fillStyle = '#f6c453';
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.strokeStyle = '#fef3c7';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r - 3.5, 0, Math.PI * 2);
-          ctx.stroke();
-        } else if (c.kind === 'xp') {
-          ctx.rotate(this.time * 2.2);
-          ctx.fillStyle = '#4cd4e8';
-          ctx.beginPath();
-          for (let i = 0; i < 8; i++) {
-            const rad = i % 2 === 0 ? c.r + 3 : c.r * 0.45;
-            const ang = (i * Math.PI) / 4;
-            if (i === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-            else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-          }
-          ctx.closePath();
-          ctx.fill();
-        } else if (c.kind === 'shield') {
-          ctx.fillStyle = 'rgba(76, 212, 232, 0.25)';
-          ctx.strokeStyle = '#4cd4e8';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#e0f2fe';
-          ctx.font = '700 11px "JetBrains Mono", monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('S', 0, 1);
-        } else if (c.kind === 'magnet') {
-          ctx.fillStyle = 'rgba(52, 211, 153, 0.25)';
-          ctx.strokeStyle = '#34d399';
-          ctx.lineWidth = 2.5;
-          ctx.beginPath();
-          ctx.arc(0, 0, c.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = '#d1fae5';
-          ctx.font = '700 11px "JetBrains Mono", monospace';
-          ctx.textAlign = 'center';
-          ctx.textBaseline = 'middle';
-          ctx.fillText('M', 0, 1);
-        }
-        ctx.restore();
-      }
-    }
-
-    drawObstacles(b) {
-      const ctx = this.ctx;
-      for (const ob of this.obstacles) {
-        if (ob.kind === 'pillar') {
-          ctx.fillStyle = b.obstacleMain;
-          ctx.fillRect(ob.x, ob.y, ob.w, ob.h);
-          ctx.fillStyle = b.obstacleEdge;
-          const capY = ob.fromTop ? ob.y + ob.h - 6 : ob.y;
-          ctx.fillRect(ob.x - 3, capY, ob.w + 6, 6);
-          ctx.strokeStyle = b.obstacleEdge;
-          ctx.globalAlpha = 0.55;
-          ctx.lineWidth = 2;
-          ctx.strokeRect(ob.x + 1, ob.y + 1, ob.w - 2, ob.h - 2);
-          ctx.globalAlpha = 1;
-        } else if (ob.kind === 'laser') {
-          // Safe gap emitters
-          ctx.fillStyle = b.obstacleMain;
-          ctx.fillRect(ob.x - 2, ob.gapY - 12, ob.w + 4, 12);
-          ctx.fillRect(ob.x - 2, ob.gapY + ob.gapH, ob.w + 4, 12);
-          // Active laser beams top and bottom
-          const pulse = 0.65 + 0.35 * Math.sin(this.time * 16);
-          ctx.fillStyle = `rgba(248, 113, 113, ${pulse})`;
-          ctx.fillRect(ob.x + 5, 0, ob.w - 10, ob.gapY - 10);
-          ctx.fillRect(ob.x + 5, ob.gapY + ob.gapH + 10, ob.w - 10, this.height);
-          ctx.fillStyle = '#fecaca';
-          ctx.fillRect(ob.x + 9, 0, 4, ob.gapY - 10);
-          ctx.fillRect(ob.x + 9, ob.gapY + ob.gapH + 10, 4, this.height);
-        } else if (ob.kind === 'mine') {
-          ctx.save();
-          ctx.translate(ob.x, ob.y);
-          ctx.rotate(this.time * 1.4 + ob.phase);
-          ctx.fillStyle = b.obstacleMain;
-          ctx.strokeStyle = b.obstacleEdge;
-          ctx.lineWidth = 2;
-          for (let s = 0; s < 8; s++) {
-            const ang = (s * Math.PI) / 4;
-            ctx.beginPath();
-            ctx.moveTo(Math.cos(ang - 0.16) * (ob.r - 4), Math.sin(ang - 0.16) * (ob.r - 4));
-            ctx.lineTo(Math.cos(ang) * (ob.r + 9), Math.sin(ang) * (ob.r + 9));
-            ctx.lineTo(Math.cos(ang + 0.16) * (ob.r - 4), Math.sin(ang + 0.16) * (ob.r - 4));
-            ctx.closePath();
-            ctx.fill();
-            ctx.stroke();
-          }
-          ctx.beginPath();
-          ctx.arc(0, 0, ob.r, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = `rgba(248, 113, 113, ${0.55 + 0.45 * Math.sin(this.time * 10 + ob.phase)})`;
-          ctx.beginPath();
-          ctx.arc(0, 0, 6.5, 0, Math.PI * 2);
-          ctx.fill();
-          ctx.restore();
-        } else if (ob.kind === 'missile') {
-          if (ob.telegraph > 0) {
-            // Clear telegraph warning line
-            const alpha = 0.25 + 0.55 * Math.abs(Math.sin(this.time * 24));
-            ctx.strokeStyle = `rgba(248, 113, 113, ${alpha})`;
-            ctx.lineWidth = 2;
-            ctx.setLineDash([10, 8]);
-            ctx.beginPath();
-            ctx.moveTo(0, ob.y);
-            ctx.lineTo(this.width, ob.y);
-            ctx.stroke();
-            ctx.setLineDash([]);
-            // Right edge chevron alert
-            ctx.fillStyle = '#f87171';
-            ctx.fillRect(this.width - 28, ob.y - 12, 22, 24);
-            ctx.fillStyle = '#111318';
-            ctx.font = '700 15px "JetBrains Mono", monospace';
-            ctx.textAlign = 'center';
-            ctx.textBaseline = 'middle';
-            ctx.fillText('!', this.width - 17, ob.y + 1);
-            continue;
-          }
-          ctx.save();
-          ctx.translate(ob.x, ob.y);
-          // Exhaust
-          ctx.fillStyle = '#ff6b35';
-          ctx.beginPath();
-          ctx.moveTo(22, -4);
-          ctx.lineTo(42 + Math.random() * 14, 0);
-          ctx.lineTo(22, 4);
-          ctx.closePath();
-          ctx.fill();
-          // Body
-          ctx.fillStyle = '#e2e8f0';
-          ctx.beginPath();
-          ctx.moveTo(-24, 0);
-          ctx.lineTo(-10, -8);
-          ctx.lineTo(22, -7);
-          ctx.lineTo(22, 7);
-          ctx.lineTo(-10, 8);
-          ctx.closePath();
-          ctx.fill();
-          // Red warhead nose
-          ctx.fillStyle = '#ef4444';
-          ctx.beginPath();
-          ctx.moveTo(-24, 0);
-          ctx.lineTo(-10, -8);
-          ctx.lineTo(-10, 8);
-          ctx.closePath();
-          ctx.fill();
-          ctx.restore();
-        } else if (ob.kind === 'storm') {
-          ctx.save();
-          ctx.translate(ob.x, ob.y);
-          ctx.fillStyle = '#1e293b';
-          ctx.beginPath();
-          ctx.roundRect(-ob.w * 0.45, -ob.h * 0.25, ob.w * 0.9, ob.h * 0.6, 24);
-          ctx.arc(-ob.w * 0.22, -ob.h * 0.14, 24, 0, Math.PI * 2);
-          ctx.arc(ob.w * 0.06, -ob.h * 0.24, 28, 0, Math.PI * 2);
-          ctx.arc(ob.w * 0.28, -ob.h * 0.1, 20, 0, Math.PI * 2);
-          ctx.fill();
-          // Lightning arc glow
-          if (Math.sin(ob.pulse) > 0.2) {
-            ctx.strokeStyle = '#fde047';
-            ctx.lineWidth = 2.5;
-            ctx.beginPath();
-            ctx.moveTo(-12, 8);
-            ctx.lineTo(2, 18);
-            ctx.lineTo(-6, 22);
-            ctx.lineTo(14, 34);
-            ctx.stroke();
-          }
-          ctx.restore();
-        } else if (ob.kind === 'meteor') {
-          ctx.save();
-          ctx.translate(ob.x, ob.y);
-          // Fire tail
-          const g = ctx.createLinearGradient(0, 0, 56, -34);
-          g.addColorStop(0, 'rgba(251, 146, 60, 0.85)');
-          g.addColorStop(1, 'rgba(251, 146, 60, 0)');
-          ctx.strokeStyle = g;
-          ctx.lineWidth = ob.r * 1.1;
-          ctx.lineCap = 'round';
-          ctx.beginPath();
-          ctx.moveTo(0, 0);
-          ctx.lineTo(52, -30);
-          ctx.stroke();
-
-          ctx.rotate(ob.rot);
-          ctx.fillStyle = '#334155';
-          ctx.strokeStyle = '#fb923c';
-          ctx.lineWidth = 2;
-          ctx.beginPath();
-          for (let k = 0; k < 7; k++) {
-            const ang = (k * Math.PI * 2) / 7;
-            const rad = ob.r * (k % 2 === 0 ? 1.05 : 0.82);
-            if (k === 0) ctx.moveTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-            else ctx.lineTo(Math.cos(ang) * rad, Math.sin(ang) * rad);
-          }
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.restore();
-        }
-      }
+    renderScene() {
+      this.renderer.render(this.scene, this.camera);
     }
   }
 

@@ -1,16 +1,16 @@
-# JET — Endless Sky Runner
+# JET 3D — Endless Sky Runner
 
-An endless side-scrolling jet game built with HTML5 Canvas, Vanilla CSS, and Web Audio API. Zero build tools or dependencies required.
+An endless 3D chase-camera jet game built with **Three.js (WebGL)**, Vanilla CSS, and Web Audio API. Zero build tools or external CDN dependencies required — Three.js is bundled locally in `js/vendor/`.
 
 ## Features
 
-- **Endless Flight:** Smooth forward arcade flight with progressive speed and pattern scaling.
-- **Diverse Obstacles:** Dodge sky pillars, bobbing spiked mines, pulsing laser gates, telegraphed missile drones, crackling storm clouds, and diagonal meteors — with near-miss bonuses that grant score, XP, and boost charge.
-- **Dynamic Checkpoint Environments:** Crossing every checkpoint smoothly transitions the sky, lighting, parallax terrain, and weather across **8 distinct biomes** (*Azure Dawn, Sunset Canyon, Horizon Dusk, Arctic Drift, Storm Front, Emerald Isles, Solar Orbit, Midnight Ridge*) and loops endlessly into higher cycles (`II`, `III`, ...).
-- **Endless Checkpoint Rewards:** Pick 1 of 3 scaling rewards at every checkpoint — Credit Cache, XP Surge, Aegis Shield, Score Overdrive Multiplier, Super Magnet, Full Afterburner Burst, or Hull Repair.
-- **7 Unlockable Jet Models:** Each jet features a custom silhouette, livery, live Hangar preview, stats, and passive perk (*Sparrow Mk.I, Kestrel X, Viper Delta, Tempest Twin, Glacier Concorde, Solaris Wing, Phoenix Apex*).
+- **Full 3D Chase View:** Fly forward through a 3D sky corridor with banking roll/pitch physics, a dynamic FOV-punching chase camera, wingtip contrails, soft altitude shadow, glowing terrain rails, and atmospheric horizon fog.
+- **Diverse 3D Obstacles:** Dodge towering sky pillars, rotating spiked mines, horizontal/vertical laser gates, telegraphed missile lanes, thunderhead storm clouds, and tumbling flaming meteors — with near-miss bonuses for score, XP, and boost charge.
+- **Dynamic 3D Environments:** Every checkpoint smoothly transitions the sky dome, sun/moon glow, scrolling terrain, flanking peaks, aurora ribbon, starfield, and weather across **8 distinct biomes** (*Azure Dawn, Sunset Canyon, Horizon Dusk, Arctic Drift, Storm Front, Emerald Isles, Solar Orbit, Midnight Ridge*) and loops endlessly into higher cycles (`II`, `III`, ...).
+- **Endless Checkpoint Rewards:** Fly through the massive golden 3D checkpoint portal to pick 1 of 3 scaling rewards — Credit Cache, XP Surge, Aegis Shield, Score Overdrive Multiplier, Super Magnet, Full Afterburner Burst, or Hull Repair.
+- **7 Unlockable 3D Jet Models:** Each jet features a custom 3D silhouette, metallic livery, animated thruster cone(s), live rotating **3D Hangar preview**, stats, and passive perk (*Sparrow Mk.I, Kestrel X, Viper Delta, Tempest Twin, Glacier Concorde, Solaris Wing, Phoenix Apex*).
 - **Endless Upgrades:** Keep spending rewards forever on *Thruster Tuning, Magnet Coil, Flight Recorder (XP),* and *Bounty Scanner (Credits)*.
-- **Pilot Level & XP System:** Earn XP from flight distance, coins, XP stars, near-misses, checkpoints, and missions to climb from *Cadet* to *Hyperion* and endless *Apex* prestige ranks.
+- **Pilot Level & XP System:** Earn XP from flight distance, coins, XP crystals, near-misses, checkpoints, and missions to climb from *Cadet* to *Hyperion* and endless *Apex* prestige ranks.
 - **Endless Missions:** 3 rotating flight contracts that pay out immediately and regenerate at higher tiers.
 - **Procedural Audio & Persistence:** Toggleable Web Audio sound effects and automatic `localStorage` saving.
 
