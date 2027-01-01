@@ -38,7 +38,7 @@ Once GitHub Pages is enabled, you can play directly at:
 
 Download the latest offline fullscreen **`JET-3D.apk`** from [GitHub Releases](https://github.com/aayushdas2205-arch/Jet/releases/latest).
 
-The Android wrapper (`android/`) bundles all HTML, CSS, JS, and Three.js assets offline via `WebViewAssetLoader` (secure HTTPS origin for accelerometer/tilt sensors and `localStorage`), enables immersive fullscreen + keep-screen-on, hardware acceleration, and auto-rebuilds via GitHub Actions on every `v*` tag push.
+**Automatic In-App OTA Updates (`v1.1+`):** Once you install the `v1.1` APK, you never need to download a new APK for future game, UI, 3D model, or bugfix updates! Every push to `main` automatically publishes a SHA-256 delta manifest (`ota-manifest.json`) on GitHub Pages. The app silently checks for updates on launch (or anytime via the top-right `v1.1` button), downloads **only changed files**, verifies checksums, and prompts you to tap to apply in place. *(A new APK is only needed if native Android code or permissions change.)*
 
 ## Run Locally
 

@@ -1376,3 +1376,50 @@ body,
   cursor: pointer;
 }
 
+/* ==================== In-App OTA Pill & Banner ==================== */
+
+.ota-pill {
+  display: inline-flex;
+  align-items: center;
+  height: 36px;
+  padding: 0 11px;
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+  background: var(--surface-glass);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  backdrop-filter: blur(10px);
+}
+
+.ota-pill:hover {
+  color: var(--text-main);
+  border-color: var(--border-strong);
+}
+
+.ota-banner {
+  position: fixed;
+  top: 72px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 10px 18px;
+  font-size: 13px;
+  font-weight: 700;
+  color: #111318;
+  background: var(--accent-emerald);
+  border-radius: 999px;
+  box-shadow: 0 12px 32px rgba(52, 211, 153, 0.42);
+}
+
+.ota-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: #111318;
+}
+
+

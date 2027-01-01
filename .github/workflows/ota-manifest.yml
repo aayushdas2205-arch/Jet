@@ -1,0 +1,45 @@
+name: Publish OTA Manifest
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - "index.html"
+      - "css/**"
+      - "js/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  manifest:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          ref: main
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Generate ota-manifest.json
+        run: |
+          SHORT_SHA="${GITHUB_SHA::7}"
+          python3 scripts/generate-ota-manifest.py --notes "Auto-published OTA update (${SHORT_SHA})"
+
+      - name: Commit updated manifest if changed
+        run: |
+          if git diff --quiet ota-manifest.json; then
+            echo "No OTA changes to commit."
+            exit 0
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add ota-manifest.json
+          git commit -m "chore(ota): update ota-manifest.json [skip ci]"
+          git push origin main

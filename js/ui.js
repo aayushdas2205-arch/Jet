@@ -642,7 +642,66 @@
     });
   });
 
+  // ==================== Android In-App OTA Bridge ====================
+
+  const btnOtaCheck = $('btnOtaCheck');
+  const otaVersionLabel = $('otaVersionLabel');
+  const otaBanner = $('otaBanner');
+  const otaBannerText = $('otaBannerText');
+
+  function initOtaBridge() {
+    if (!window.JetOTA || typeof window.JetOTA.getVersion !== 'function') return;
+    btnOtaCheck.classList.remove('hidden');
+    try {
+      otaVersionLabel.textContent = `v${window.JetOTA.getVersion()}`;
+      const pending = window.JetOTA.getPendingVersion?.();
+      if (pending) {
+        otaBannerText.textContent = `Update v${pending} ready — Tap to apply`;
+        otaBanner.classList.remove('hidden');
+      }
+    } catch {
+      otaVersionLabel.textContent = 'v1.1';
+    }
+
+    btnOtaCheck.addEventListener('click', () => {
+      window.soundEngine.click();
+      showToast('Checking for updates…', 'cyan');
+      try {
+        window.JetOTA.checkForUpdate();
+      } catch {
+        showToast('Unable to check updates', 'gold');
+      }
+    });
+
+    otaBanner.addEventListener('click', () => {
+      window.soundEngine.powerup();
+      try {
+        window.JetOTA.applyUpdate();
+      } catch {
+        window.location.reload();
+      }
+    });
+  }
+
+  window.onJetOtaEvent = (event) => {
+    if (!event || !event.status) return;
+    if (event.status === 'updated') {
+      otaBannerText.textContent = `Update v${event.version} ready — Tap to apply`;
+      otaBanner.classList.remove('hidden');
+      showToast(`OTA Update v${event.version} downloaded!`, 'emerald');
+    } else if (event.manual) {
+      if (event.status === 'up_to_date') {
+        showToast(event.message || 'Up to date!', 'emerald');
+      } else if (event.status === 'busy') {
+        showToast('Already checking for updates…', 'cyan');
+      } else {
+        showToast(event.message || 'Offline — try again later', 'gold');
+      }
+    }
+  };
+
   // Initial menu paint
+  initOtaBridge();
   syncControlUI();
   refreshMenu();
 })();

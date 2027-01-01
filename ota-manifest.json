@@ -1,0 +1,49 @@
+{
+  "app": "JET 3D",
+  "build": 1,
+  "version": "1.1.0",
+  "updatedAt": "2027-01-01T09:36:15Z",
+  "notes": "Initial OTA-enabled release",
+  "files": [
+    {
+      "path": "index.html",
+      "size": 16910,
+      "sha256": "60c0581fcc8c2bb5a1e5c9452106b822b51db8d6342db26e84787465ab07bc0c"
+    },
+    {
+      "path": "css/style.css",
+      "size": 25544,
+      "sha256": "9c63b55186cea2331b0b2c39d4f4f98c2c03a4749a7fddac8b97ae9e2f2efb1c"
+    },
+    {
+      "path": "js/audio.js",
+      "size": 4144,
+      "sha256": "78a1d680a1fdac8a4af006413f53bd2eefbc940f31ffb815cfb8dfb9b0b15a06"
+    },
+    {
+      "path": "js/data.js",
+      "size": 22921,
+      "sha256": "f5ec8b4a59dd5e0d562ac6e8861296aefc2cb62813d2f2e85f494764afbef9b0"
+    },
+    {
+      "path": "js/game.js",
+      "size": 66147,
+      "sha256": "a2e1a328b739e518893fc19ed1c79b94ad6a72d7d1c3cddf31f6aa2d008db197"
+    },
+    {
+      "path": "js/models3d.js",
+      "size": 22184,
+      "sha256": "3eb32503708174735252c56a14bc52f6bdd0f2a4168ef496ea0cc87bb7c308b3"
+    },
+    {
+      "path": "js/ui.js",
+      "size": 25472,
+      "sha256": "04e5d40ada6ee4a9920a817a5ed9d46306b54bc686a86b76f8cdbeea09fb68f4"
+    },
+    {
+      "path": "js/vendor/three.min.js",
+      "size": 651651,
+      "sha256": "3b3a1c97de3ce65ec5b28c28d9f2805a738e9651622691ba771aa95c79d41d51"
+    }
+  ]
+}

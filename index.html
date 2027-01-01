@@ -126,6 +126,9 @@
           </div>
         </div>
         <div class="menu-top-right">
+          <button id="btnOtaCheck" class="ota-pill hidden" type="button" title="Check for in-app OTA update">
+            <span id="otaVersionLabel" class="mono">v1.1</span>
+          </button>
           <div class="currency-pill">
             <span class="chip-icon coin-icon" aria-hidden="true"></span>
             <span id="menuCredits" class="mono">0</span>
@@ -138,6 +141,11 @@
           </button>
         </div>
       </div>
+
+      <button id="otaBanner" class="ota-banner hidden" type="button">
+        <span class="ota-dot"></span>
+        <span id="otaBannerText">Update ready — Tap to apply</span>
+      </button>
 
       <div class="title-hero">
         <h1 class="game-title">JET</h1>
