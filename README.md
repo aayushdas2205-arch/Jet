@@ -34,6 +34,12 @@ An endless 3D chase-camera jet game built with **Three.js (WebGL)**, Vanilla CSS
 Once GitHub Pages is enabled, you can play directly at:
 `https://aayushdas2205-arch.github.io/Jet/`
 
+## Download Android APK
+
+Download the latest offline fullscreen **`JET-3D.apk`** from [GitHub Releases](https://github.com/aayushdas2205-arch/Jet/releases/latest).
+
+The Android wrapper (`android/`) bundles all HTML, CSS, JS, and Three.js assets offline via `WebViewAssetLoader` (secure HTTPS origin for accelerometer/tilt sensors and `localStorage`), enables immersive fullscreen + keep-screen-on, hardware acceleration, and auto-rebuilds via GitHub Actions on every `v*` tag push.
+
 ## Run Locally
 
 Open `index.html` in any modern browser, or serve it locally:

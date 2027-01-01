@@ -2,3 +2,9 @@
 Thumbs.db
 node_modules/
 *.log
+JET-3D.apk
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/www/
