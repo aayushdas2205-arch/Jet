@@ -1,0 +1,303 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>JET — Endless Sky Runner</title>
+  <meta name="description" content="Pilot unlockable jets through endless changing skies, dodge dynamic obstacles, claim endless checkpoint rewards, and level up your pilot rank." />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230d1624'/%3E%3Cpath d='M56 32L14 14l10 18-10 18 42-18z' fill='%23ff6b35'/%3E%3Cpath d='M56 32L24 32l-10-18 42 18z' fill='%23fde68a' opacity='0.5'/%3E%3C/svg%3E" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/style.css" />
+</head>
+<body>
+  <div id="app" class="app-shell">
+    <!-- Fullscreen live game canvas -->
+    <canvas id="gameCanvas" aria-label="JET endless flying game canvas"></canvas>
+
+    <!-- Active Flight HUD -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-left">
+        <div class="hud-metric">
+          <span class="metric-label">DISTANCE</span>
+          <span id="hudDistance" class="metric-value mono">0 m</span>
+        </div>
+        <div class="hud-metric">
+          <span class="metric-label">SCORE</span>
+          <span id="hudScore" class="metric-value mono">0</span>
+        </div>
+        <div id="hudComboPill" class="combo-pill hidden">
+          <span id="hudCombo" class="mono">x1.0</span>
+        </div>
+      </div>
+
+      <div class="hud-center">
+        <div class="checkpoint-bar-wrap">
+          <div class="checkpoint-bar-meta">
+            <span id="hudBiomeName" class="biome-tag">AZURE DAWN</span>
+            <span id="hudNextCp" class="mono">CP 1 · 500m</span>
+          </div>
+          <div class="progress-track">
+            <div id="hudCpFill" class="progress-fill"></div>
+          </div>
+        </div>
+      </div>
+
+      <div class="hud-right">
+        <div class="hud-stat-group">
+          <div class="stat-chip" title="Shields & Hull">
+            <span class="chip-icon shield-icon" aria-hidden="true"></span>
+            <span id="hudHearts" class="hearts-row"></span>
+          </div>
+          <div class="stat-chip" title="Credits">
+            <span class="chip-icon coin-icon" aria-hidden="true"></span>
+            <span id="hudCredits" class="mono">0</span>
+          </div>
+          <div class="stat-chip level-chip" title="Pilot Level">
+            <span class="chip-label">LV</span>
+            <span id="hudLevel" class="mono">1</span>
+          </div>
+        </div>
+        <div class="hud-actions">
+          <button id="btnSoundHud" class="icon-btn" type="button" aria-label="Toggle Sound" title="Toggle Sound (M)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+              <path class="sound-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
+          <button id="btnPause" class="icon-btn" type="button" aria-label="Pause Game" title="Pause (P / Esc)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+              <line x1="8" y1="5" x2="8" y2="19"></line>
+              <line x1="16" y1="5" x2="16" y2="19"></line>
+            </svg>
+          </button>
+        </div>
+      </div>
+    </header>
+
+    <!-- Bottom Boost & Active Powerups Bar (only visible during flight) -->
+    <footer id="flightBar" class="flight-bar hidden">
+      <div class="boost-meter">
+        <span class="boost-label">BOOST <kbd>SPACE</kbd></span>
+        <div class="boost-track">
+          <div id="hudBoostFill" class="boost-fill"></div>
+        </div>
+      </div>
+      <div id="activeBuffs" class="active-buffs"></div>
+      <button id="btnBoostTouch" class="boost-touch-btn" type="button">BOOST</button>
+    </footer>
+
+    <!-- Floating notifications (Level up, Biome change, Mission complete) -->
+    <div id="toastStack" class="toast-stack" aria-live="assertive"></div>
+
+    <!-- Title Screen Overlay -->
+    <main id="titleOverlay" class="overlay title-overlay">
+      <div class="title-top-bar">
+        <div class="pilot-summary">
+          <div class="pilot-badge">
+            <span class="pilot-lvl-label">LV</span>
+            <span id="menuLevel" class="mono">1</span>
+          </div>
+          <div class="pilot-meta">
+            <div class="pilot-rank-row">
+              <span id="menuRank" class="pilot-rank">CADET</span>
+              <span id="menuXpText" class="mono muted">0 / 200 XP</span>
+            </div>
+            <div class="xp-track">
+              <div id="menuXpFill" class="xp-fill"></div>
+            </div>
+          </div>
+        </div>
+        <div class="menu-top-right">
+          <div class="currency-pill">
+            <span class="chip-icon coin-icon" aria-hidden="true"></span>
+            <span id="menuCredits" class="mono">0</span>
+          </div>
+          <button id="btnSoundMenu" class="icon-btn glass-btn" type="button" aria-label="Toggle Sound" title="Toggle Sound (M)">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
+              <path class="sound-waves" d="M15.54 8.46a5 5 0 0 1 0 7.07M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="title-hero">
+        <h1 class="game-title">JET</h1>
+        <p class="game-subtitle">Endless skies. Dynamic checkpoints. Infinite rewards.</p>
+        <div class="title-cta">
+          <button id="btnPlay" class="btn-primary" type="button">
+            <span>Launch Flight</span>
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="currentColor" aria-hidden="true">
+              <path d="M8 5v14l11-7z"></path>
+            </svg>
+          </button>
+          <button id="btnHangar" class="btn-secondary" type="button">
+            <span>Hangar &amp; Upgrades</span>
+          </button>
+        </div>
+        <div class="title-records">
+          <div class="record-item">
+            <span class="record-label">BEST DISTANCE</span>
+            <span id="menuBestDist" class="mono">0 m</span>
+          </div>
+          <div class="record-divider"></div>
+          <div class="record-item">
+            <span class="record-label">HIGH SCORE</span>
+            <span id="menuBestScore" class="mono">0</span>
+          </div>
+          <div class="record-divider"></div>
+          <div class="record-item">
+            <span class="record-label">CHECKPOINTS</span>
+            <span id="menuTotalCp" class="mono">0</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="title-footer">
+        <div class="controls-hint">
+          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>Arrows</kbd> Steer</span>
+          <span><kbd>Space</kbd> Afterburner</span>
+          <span><kbd>Drag</kbd> Touch / Mouse</span>
+          <span><kbd>P</kbd> Pause</span>
+        </div>
+        <button id="btnMissionsOpen" class="missions-preview-btn" type="button">
+          <span class="mission-dot"></span>
+          <span id="menuMissionSummary">Missions ready</span>
+        </button>
+      </div>
+    </main>
+
+    <!-- Checkpoint Reward Selection Overlay -->
+    <section id="checkpointOverlay" class="overlay modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="cpTitle">
+      <div class="modal-card cp-card">
+        <div class="cp-header">
+          <span id="cpNumberLabel" class="eyebrow mono">CHECKPOINT 1 REACHED</span>
+          <h2 id="cpTitle" class="modal-title">Entering Sunset Canyon</h2>
+          <p id="cpBonusSummary" class="modal-desc">Choose one endless reward to continue your run.</p>
+        </div>
+        <div id="cpRewardGrid" class="reward-grid"></div>
+        <p class="cp-key-hint">Press <kbd>1</kbd>, <kbd>2</kbd>, or <kbd>3</kbd> to pick instantly</p>
+      </div>
+    </section>
+
+    <!-- Hangar / Jets / Upgrades / Missions Modal -->
+    <section id="hangarOverlay" class="overlay modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="hangarTitle">
+      <div class="modal-card hangar-card">
+        <div class="modal-top">
+          <div>
+            <span class="eyebrow">FLIGHT DECK</span>
+            <h2 id="hangarTitle" class="modal-title">Hangar</h2>
+          </div>
+          <div class="modal-top-actions">
+            <div class="currency-pill">
+              <span class="chip-icon coin-icon" aria-hidden="true"></span>
+              <span id="hangarCredits" class="mono">0</span>
+            </div>
+            <button id="btnHangarClose" class="icon-btn" type="button" aria-label="Close Hangar">
+              <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round">
+                <line x1="18" y1="6" x2="6" y2="18"></line>
+                <line x1="6" y1="6" x2="18" y2="18"></line>
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <nav class="tab-bar" role="tablist">
+          <button class="tab-btn active" data-tab="jets" role="tab" aria-selected="true" type="button">Jet Models</button>
+          <button class="tab-btn" data-tab="upgrades" role="tab" aria-selected="false" type="button">Endless Upgrades</button>
+          <button class="tab-btn" data-tab="missions" role="tab" aria-selected="false" type="button">Missions</button>
+        </nav>
+
+        <div id="tabJets" class="tab-panel active">
+          <div id="jetGrid" class="jet-grid"></div>
+        </div>
+
+        <div id="tabUpgrades" class="tab-panel">
+          <p class="panel-note">Upgrades scale endlessly — invest rewards to push deeper into higher checkpoints.</p>
+          <div id="upgradeGrid" class="upgrade-grid"></div>
+        </div>
+
+        <div id="tabMissions" class="tab-panel">
+          <p class="panel-note">Completing a contract immediately grants bonus credits &amp; XP and assigns a new endless mission.</p>
+          <div id="missionList" class="mission-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="pauseOverlay" class="overlay modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="pauseTitle">
+      <div class="modal-card compact-card">
+        <span class="eyebrow">FLIGHT SUSPENDED</span>
+        <h2 id="pauseTitle" class="modal-title">Paused</h2>
+        <div class="compact-stats">
+          <div><span class="record-label">DISTANCE</span><span id="pauseDist" class="mono">0 m</span></div>
+          <div><span class="record-label">SCORE</span><span id="pauseScore" class="mono">0</span></div>
+          <div><span class="record-label">BIOME</span><span id="pauseBiome">Azure Dawn</span></div>
+        </div>
+        <div class="modal-btn-col">
+          <button id="btnResume" class="btn-primary full" type="button">Resume Flight</button>
+          <button id="btnRestartPause" class="btn-secondary full" type="button">Restart Run</button>
+          <button id="btnQuitMenu" class="btn-ghost full" type="button">Return to Title</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Overlay -->
+    <section id="gameOverOverlay" class="overlay modal-overlay hidden" aria-modal="true" role="dialog" aria-labelledby="goTitle">
+      <div class="modal-card summary-card">
+        <span id="goBadge" class="eyebrow">FLIGHT ENDED</span>
+        <h2 id="goTitle" class="modal-title">Run Summary</h2>
+        <div class="summary-grid">
+          <div class="summary-stat">
+            <span class="record-label">DISTANCE</span>
+            <span id="goDist" class="summary-value mono">0 m</span>
+          </div>
+          <div class="summary-stat">
+            <span class="record-label">SCORE</span>
+            <span id="goScore" class="summary-value mono">0</span>
+          </div>
+          <div class="summary-stat">
+            <span class="record-label">CHECKPOINTS</span>
+            <span id="goCheckpoints" class="summary-value mono">0</span>
+          </div>
+          <div class="summary-stat">
+            <span class="record-label">NEAR MISSES</span>
+            <span id="goNearMiss" class="summary-value mono">0</span>
+          </div>
+          <div class="summary-stat">
+            <span class="record-label">CREDITS EARNED</span>
+            <span id="goCredits" class="summary-value mono accent-gold">+0</span>
+          </div>
+          <div class="summary-stat">
+            <span class="record-label">XP EARNED</span>
+            <span id="goXp" class="summary-value mono accent-cyan">+0 XP</span>
+          </div>
+        </div>
+
+        <div class="go-xp-block">
+          <div class="pilot-rank-row">
+            <span id="goRank" class="pilot-rank">LV 1 · CADET</span>
+            <span id="goXpProgress" class="mono muted">0 / 200 XP</span>
+          </div>
+          <div class="xp-track">
+            <div id="goXpFill" class="xp-fill"></div>
+          </div>
+        </div>
+
+        <div class="modal-btn-row">
+          <button id="btnRetry" class="btn-primary" type="button">Fly Again</button>
+          <button id="btnGoHangar" class="btn-secondary" type="button">Hangar</button>
+          <button id="btnGoMenu" class="btn-ghost" type="button">Title</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="js/audio.js"></script>
+  <script src="js/data.js"></script>
+  <script src="js/game.js"></script>
+  <script src="js/ui.js"></script>
+</body>
+</html>
