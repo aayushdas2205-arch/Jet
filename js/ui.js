@@ -356,6 +356,7 @@
     $('tabJets').classList.toggle('active', tab === 'jets');
     $('tabUpgrades').classList.toggle('active', tab === 'upgrades');
     $('tabMissions').classList.toggle('active', tab === 'missions');
+    $('tabCloud').classList.toggle('active', tab === 'cloud');
   }
 
   function renderHangar() {
@@ -700,8 +701,229 @@
     }
   };
 
+  // ==================== Cloud Sync & Save Transfer ====================
+
+  function initCloudUI() {
+    const statusText = $('cloudStatusText');
+    const noteEl = $('cloudNote');
+    const btnSignIn = $('btnCloudSignIn');
+    const btnSync = $('btnCloudSync');
+    const btnSignOut = $('btnCloudSignOut');
+    const browserLink = $('cloudBrowserLink');
+    const btnExport = $('btnExportSave');
+    const btnImport = $('btnImportSave');
+    const codeBox = $('saveCodeBox');
+
+    function setNote(msg) {
+      if (!msg) {
+        noteEl.classList.add('hidden');
+        noteEl.textContent = '';
+      } else {
+        noteEl.textContent = msg;
+        noteEl.classList.remove('hidden');
+      }
+    }
+
+    function applyMerged(merged, label) {
+      save.data = {
+        ...save.data,
+        ...merged,
+        upgrades: { ...save.data.upgrades, ...(merged.upgrades || {}) },
+        unlockedJets: Array.isArray(merged.unlockedJets) && merged.unlockedJets.length
+          ? [...new Set(['sparrow', ...merged.unlockedJets])]
+          : save.data.unlockedJets,
+      };
+      save.save();
+      game.refreshJetModel?.();
+      syncControlUI();
+      refreshMenu();
+      if (!els.hangarOverlay.classList.contains('hidden')) {
+        renderHangar();
+      }
+      showToast(label, 'emerald');
+    }
+
+    // Export / Import Save Code works 100% offline even before Cloud module loads
+    btnExport.addEventListener('click', () => {
+      window.soundEngine.click();
+      const buildCode = () => {
+        if (window.JetCloud?.exportSaveCode) return window.JetCloud.exportSaveCode(save.data);
+        const clean = {
+          v: 1,
+          credits: Math.round(save.data.credits || 0),
+          level: Math.round(save.data.level || 1),
+          xp: Math.round(save.data.xp || 0),
+          bestDistance: Math.round(save.data.bestDistance || 0),
+          bestScore: Math.round(save.data.bestScore || 0),
+          totalCheckpoints: Math.round(save.data.totalCheckpoints || 0),
+          totalFlights: Math.round(save.data.totalFlights || 0),
+          unlockedJets: save.data.unlockedJets || ['sparrow'],
+          equippedJet: save.data.equippedJet || 'sparrow',
+          upgrades: save.data.upgrades || { engine: 0, magnet: 0, xpSensor: 0, bounty: 0 },
+          controlMode: save.data.controlMode || 'touch',
+          controlSensitivity: save.data.controlSensitivity || 1.0,
+        };
+        const b64 = btoa(unescape(encodeURIComponent(JSON.stringify(clean))))
+          .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+        return `JET-${b64}`;
+      };
+      const code = buildCode();
+      codeBox.value = code;
+      codeBox.select();
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(code).then(
+          () => showToast('Save code copied!', 'emerald'),
+          () => showToast('Save code ready — copy from box', 'cyan')
+        );
+      } else {
+        showToast('Save code ready — copy from box', 'cyan');
+      }
+    });
+
+    btnImport.addEventListener('click', () => {
+      window.soundEngine.click();
+      const raw = codeBox.value.trim();
+      if (!raw) {
+        showToast('Paste a JET-... save code first', 'gold');
+        return;
+      }
+      try {
+        let merged;
+        if (window.JetCloud?.importSaveCode) {
+          merged = window.JetCloud.importSaveCode(raw, save.data);
+        } else {
+          if (!raw.startsWith('JET-')) throw new Error('Save code must start with JET-');
+          const b64 = raw.slice(4).replace(/-/g, '+').replace(/_/g, '/');
+          const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
+          const decoded = JSON.parse(decodeURIComponent(escape(atob(padded))));
+          const jets = [...new Set(['sparrow', ...(save.data.unlockedJets || []), ...(decoded.unlockedJets || [])])];
+          merged = {
+            ...save.data,
+            credits: Math.max(save.data.credits || 0, decoded.credits || 0),
+            level: Math.max(save.data.level || 1, decoded.level || 1),
+            xp: (decoded.level || 1) > (save.data.level || 1)
+              ? (decoded.xp || 0)
+              : (decoded.level || 1) === (save.data.level || 1)
+                ? Math.max(save.data.xp || 0, decoded.xp || 0)
+                : (save.data.xp || 0),
+            bestDistance: Math.max(save.data.bestDistance || 0, decoded.bestDistance || 0),
+            bestScore: Math.max(save.data.bestScore || 0, decoded.bestScore || 0),
+            totalCheckpoints: Math.max(save.data.totalCheckpoints || 0, decoded.totalCheckpoints || 0),
+            totalFlights: Math.max(save.data.totalFlights || 0, decoded.totalFlights || 0),
+            unlockedJets: jets,
+            upgrades: {
+              engine: Math.max(save.data.upgrades.engine || 0, decoded.upgrades?.engine || 0),
+              magnet: Math.max(save.data.upgrades.magnet || 0, decoded.upgrades?.magnet || 0),
+              xpSensor: Math.max(save.data.upgrades.xpSensor || 0, decoded.upgrades?.xpSensor || 0),
+              bounty: Math.max(save.data.upgrades.bounty || 0, decoded.upgrades?.bounty || 0),
+            },
+          };
+        }
+        applyMerged(merged, 'Progress merged!');
+      } catch (err) {
+        showToast(err?.message || 'Invalid save code', 'gold');
+      }
+    });
+
+    async function doCloudSync(silent = false) {
+      if (!window.JetCloud) return;
+      try {
+        const res = await window.JetCloud.pullAndMerge(save.data);
+        if (res.synced) {
+          applyMerged(res.merged, res.hadRemote ? 'Cloud save synced!' : 'Cloud backup created!');
+        }
+      } catch (err) {
+        if (!silent) showToast('Cloud sync failed — check connection', 'gold');
+      }
+    }
+
+    function bindCloud(cloud) {
+      window.__onJetCloudReady = () => doCloudSync(true);
+
+      cloud.subscribe((st) => {
+        if (st.isAndroidWebView) {
+          btnSignIn.classList.add('hidden');
+          browserLink.classList.remove('hidden');
+          statusText.textContent = 'Google Sign-In runs in your browser (Android blocks OAuth popups inside WebView). Use Copy/Import Save Code below to sync directly into the APK!';
+          return;
+        }
+        if (st.user) {
+          btnSignIn.classList.add('hidden');
+          browserLink.classList.add('hidden');
+          btnSync.classList.remove('hidden');
+          btnSignOut.classList.remove('hidden');
+          statusText.textContent = `Signed in as ${st.user.email || st.user.displayName}. Progress auto-syncs after every flight & unlock.`;
+          setNote('');
+        } else {
+          btnSync.classList.add('hidden');
+          btnSignOut.classList.add('hidden');
+          btnSignIn.classList.remove('hidden');
+          browserLink.classList.toggle('hidden', !st.isEmbeddedFrame);
+          statusText.textContent = st.available
+            ? 'Sign in with Google to back up and smart-merge your progress across browsers & devices.'
+            : 'Cloud sync unavailable right now (offline). You can still use Save Code transfer below.';
+          if (st.isEmbeddedFrame) {
+            setNote('Embedded preview detected — if popup sign-in is blocked, use "Open in Browser to Sign In".');
+          }
+        }
+      });
+
+      btnSignIn.addEventListener('click', async () => {
+        window.soundEngine.click();
+        try {
+          const user = await cloud.signInGoogle();
+          if (user) {
+            await doCloudSync(false);
+          }
+        } catch (err) {
+          const code = err?.code || '';
+          if (
+            code === 'auth/popup-blocked' ||
+            code === 'auth/popup-closed-by-user' ||
+            code === 'auth/cancelled-popup-request' ||
+            code === 'auth/unauthorized-domain'
+          ) {
+            browserLink.classList.remove('hidden');
+            setNote('Sign-in popup could not complete here. Tap "Open in Browser to Sign In" to continue.');
+          } else {
+            showToast('Sign-in failed — try again in browser', 'gold');
+          }
+        }
+      });
+
+      btnSync.addEventListener('click', async () => {
+        window.soundEngine.click();
+        await doCloudSync(false);
+      });
+
+      btnSignOut.addEventListener('click', async () => {
+        window.soundEngine.click();
+        await cloud.signOutGoogle();
+        showToast('Signed out (local save kept)', 'cyan');
+      });
+    }
+
+    if (window.JetCloud) {
+      bindCloud(window.JetCloud);
+    } else {
+      let tries = 0;
+      const timer = setInterval(() => {
+        tries += 1;
+        if (window.JetCloud) {
+          clearInterval(timer);
+          bindCloud(window.JetCloud);
+        } else if (tries >= 20) {
+          clearInterval(timer);
+          btnSignIn.disabled = true;
+          statusText.textContent = 'Offline mode — use Save Code transfer below to move progress between browser and APK.';
+        }
+      }, 250);
+    }
+  }
+
   // Initial menu paint
   initOtaBridge();
+  initCloudUI();
   syncControlUI();
   refreshMenu();
 })();

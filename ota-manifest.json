@@ -1,19 +1,19 @@
 {
   "app": "JET 3D",
-  "build": 1,
-  "version": "1.1.0",
-  "updatedAt": "2027-01-01T09:36:15Z",
-  "notes": "Initial OTA-enabled release",
+  "build": 2,
+  "version": "1.2.0",
+  "updatedAt": "2027-01-01T10:00:09Z",
+  "notes": "Firebase Cloud Sync + Save Code Transfer",
   "files": [
     {
       "path": "index.html",
-      "size": 16910,
-      "sha256": "60c0581fcc8c2bb5a1e5c9452106b822b51db8d6342db26e84787465ab07bc0c"
+      "size": 18770,
+      "sha256": "f534ffe470595fd46a32ec653abfbf664f8296ced7a7bf61c800797d32812840"
     },
     {
       "path": "css/style.css",
-      "size": 25544,
-      "sha256": "9c63b55186cea2331b0b2c39d4f4f98c2c03a4749a7fddac8b97ae9e2f2efb1c"
+      "size": 26487,
+      "sha256": "91338e42ea42b2b45773974f780beea0a5a511fa45f00072c58fc9f1faaaf398"
     },
     {
       "path": "js/audio.js",
@@ -21,9 +21,14 @@
       "sha256": "78a1d680a1fdac8a4af006413f53bd2eefbc940f31ffb815cfb8dfb9b0b15a06"
     },
     {
+      "path": "js/cloud.js",
+      "size": 10545,
+      "sha256": "742ef05dcce37d022f9174d8ae70e6bbe004d8f7f6b857d93af38f3efad9ba3d"
+    },
+    {
       "path": "js/data.js",
-      "size": 22921,
-      "sha256": "f5ec8b4a59dd5e0d562ac6e8861296aefc2cb62813d2f2e85f494764afbef9b0"
+      "size": 23067,
+      "sha256": "9d88c4a4601de068579bdd08509fd2610347d4aede5134caab9ccfa55ba7a0fb"
     },
     {
       "path": "js/game.js",
@@ -37,8 +42,8 @@
     },
     {
       "path": "js/ui.js",
-      "size": 25472,
-      "sha256": "04e5d40ada6ee4a9920a817a5ed9d46306b54bc686a86b76f8cdbeea09fb68f4"
+      "size": 34430,
+      "sha256": "fc8dec3087f66d5711d477d9842143989a89314ca21a2d3bb45da364e8b31f4a"
     },
     {
       "path": "js/vendor/three.min.js",

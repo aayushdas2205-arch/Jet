@@ -1,0 +1,107 @@
+rules_version = '2';
+
+// Assumed Data Model:
+// Collection saves (ID: Firebase Auth UID) ->
+//   uid: string (required, immutable, == userId == request.auth.uid, size <= 128)
+//   credits: number (required, 0..100000000)
+//   level: number (required, 1..10000)
+//   xp: number (required, 0..100000000)
+//   bestDistance: number (required, 0..100000000)
+//   bestScore: number (required, 0..1000000000)
+//   totalCheckpoints: number (required, 0..1000000)
+//   totalFlights: number (required, 0..1000000)
+//   unlockedJets: list<string> (required, 1..20 unique items)
+//   equippedJet: string (required, size 1..40, must match an unlocked jet ID)
+//   upgrades: map (required, keys only engine/magnet/xpSensor/bounty, numbers 0..1000)
+//   controlMode: string (required, 'touch' or 'tilt')
+//   controlSensitivity: number (required, 0.5..1.8)
+//   updatedAt: timestamp (required)
+//
+// Access Matrix:
+// Collection saves ->
+//   get: owner only (request.auth.uid == userId)
+//   list: denied (private per-user save documents)
+//   create: owner only, uid == userId == request.auth.uid, valid PlayerSave schema
+//   update: owner only, uid immutable, valid PlayerSave schema
+//   delete: owner only
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function isAuthenticated() {
+      return request.auth != null;
+    }
+
+    function isOwner(userId) {
+      return isAuthenticated() && request.auth.uid == userId;
+    }
+
+    function hasRequiredFields(data, fields) {
+      return data.keys().hasAll(fields);
+    }
+
+    function hasOnlyAllowedFields(data, fields) {
+      return data.keys().hasOnly(fields);
+    }
+
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidUpgrades(up) {
+      return up is map
+        && up.keys().hasAll(['engine', 'magnet', 'xpSensor', 'bounty'])
+        && up.keys().hasOnly(['engine', 'magnet', 'xpSensor', 'bounty'])
+        && up.engine is number && up.engine >= 0 && up.engine <= 1000
+        && up.magnet is number && up.magnet >= 0 && up.magnet <= 1000
+        && up.xpSensor is number && up.xpSensor >= 0 && up.xpSensor <= 1000
+        && up.bounty is number && up.bounty >= 0 && up.bounty <= 1000;
+    }
+
+    function isValidPlayerSave(data) {
+      return hasRequiredFields(data, [
+          'uid', 'credits', 'level', 'xp', 'bestDistance', 'bestScore',
+          'totalCheckpoints', 'totalFlights', 'unlockedJets', 'equippedJet',
+          'upgrades', 'controlMode', 'controlSensitivity', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'uid', 'credits', 'level', 'xp', 'bestDistance', 'bestScore',
+          'totalCheckpoints', 'totalFlights', 'unlockedJets', 'equippedJet',
+          'upgrades', 'controlMode', 'controlSensitivity', 'updatedAt'
+        ])
+        && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.credits is number && data.credits >= 0 && data.credits <= 100000000
+        && data.level is number && data.level >= 1 && data.level <= 10000
+        && data.xp is number && data.xp >= 0 && data.xp <= 100000000
+        && data.bestDistance is number && data.bestDistance >= 0 && data.bestDistance <= 100000000
+        && data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 1000000000
+        && data.totalCheckpoints is number && data.totalCheckpoints >= 0 && data.totalCheckpoints <= 1000000
+        && data.totalFlights is number && data.totalFlights >= 0 && data.totalFlights <= 1000000
+        && data.unlockedJets is list
+        && data.unlockedJets.size() >= 1 && data.unlockedJets.size() <= 20
+        && data.unlockedJets.size() == data.unlockedJets.toSet().size()
+        && data.equippedJet is string && data.equippedJet.size() >= 1 && data.equippedJet.size() <= 40
+        && data.equippedJet in data.unlockedJets
+        && isValidUpgrades(data.upgrades)
+        && data.controlMode is string && (data.controlMode == 'touch' || data.controlMode == 'tilt')
+        && data.controlSensitivity is number && data.controlSensitivity >= 0.5 && data.controlSensitivity <= 1.8
+        && data.updatedAt is timestamp;
+    }
+
+    match /saves/{userId} {
+      allow get: if isOwner(userId);
+      allow list: if false;
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && isValidPlayerSave(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid'])
+        && isValidPlayerSave(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

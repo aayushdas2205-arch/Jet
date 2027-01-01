@@ -507,6 +507,9 @@
       } catch {
         // Ignore storage quota errors in private browsing.
       }
+      if (window.JetCloud && typeof window.JetCloud.schedulePush === 'function') {
+        window.JetCloud.schedulePush(() => this.data);
+      }
     }
 
     getJet(id = this.data.equippedJet) {

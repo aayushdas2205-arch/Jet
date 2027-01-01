@@ -243,6 +243,7 @@
           <button class="tab-btn active" data-tab="jets" role="tab" aria-selected="true" type="button">Jet Models</button>
           <button class="tab-btn" data-tab="upgrades" role="tab" aria-selected="false" type="button">Endless Upgrades</button>
           <button class="tab-btn" data-tab="missions" role="tab" aria-selected="false" type="button">Missions</button>
+          <button class="tab-btn" data-tab="cloud" role="tab" aria-selected="false" type="button">Cloud &amp; Save</button>
         </nav>
 
         <div id="tabJets" class="tab-panel active">
@@ -257,6 +258,30 @@
         <div id="tabMissions" class="tab-panel">
           <p class="panel-note">Completing a contract immediately grants bonus credits &amp; XP and assigns a new endless mission.</p>
           <div id="missionList" class="mission-list"></div>
+        </div>
+
+        <div id="tabCloud" class="tab-panel">
+          <div class="cloud-section">
+            <h3 class="cloud-heading">Automatic Cloud Sync</h3>
+            <p id="cloudStatusText" class="panel-note">Sign in with Google to back up and smart-merge your progress across browsers &amp; devices.</p>
+            <div class="cloud-actions">
+              <button id="btnCloudSignIn" class="btn-primary" type="button">Sign in with Google</button>
+              <button id="btnCloudSync" class="btn-secondary hidden" type="button">Sync Now</button>
+              <button id="btnCloudSignOut" class="btn-ghost hidden" type="button">Sign Out</button>
+              <a id="cloudBrowserLink" class="btn-secondary hidden" href="https://aayushdas2205-arch.github.io/Jet/" target="_blank" rel="noopener noreferrer">Open in Browser to Sign In</a>
+            </div>
+            <p id="cloudNote" class="cloud-hint hidden"></p>
+          </div>
+
+          <div class="cloud-section">
+            <h3 class="cloud-heading">Transfer Between Browser &amp; APK</h3>
+            <p class="panel-note">Copy your save code to move progress directly into the Android APK (smart-merges and never overwrites higher levels, scores, or unlocked jets).</p>
+            <div class="cloud-actions">
+              <button id="btnExportSave" class="btn-secondary" type="button">Copy Save Code</button>
+              <button id="btnImportSave" class="btn-secondary" type="button">Import &amp; Merge Code</button>
+            </div>
+            <textarea id="saveCodeBox" class="save-code-box" rows="3" placeholder="Paste a JET-... save code here to merge your progress"></textarea>
+          </div>
         </div>
       </div>
     </section>
@@ -345,6 +370,7 @@
   <script src="js/vendor/three.min.js"></script>
   <script src="js/audio.js"></script>
   <script src="js/data.js"></script>
+  <script type="module" src="js/cloud.js"></script>
   <script src="js/models3d.js"></script>
   <script src="js/game.js"></script>
   <script src="js/ui.js"></script>

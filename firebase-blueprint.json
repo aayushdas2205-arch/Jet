@@ -1,0 +1,92 @@
+{
+  "entities": {
+    "PlayerSave": {
+      "title": "Player Save",
+      "description": "Private cloud save state for a JET 3D player used to sync progress across devices.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the save owner (immutable).",
+          "maxLength": 128
+        },
+        "credits": {
+          "type": "number",
+          "description": "Player credit balance (0 to 100000000)."
+        },
+        "level": {
+          "type": "number",
+          "description": "Pilot level (1 to 10000)."
+        },
+        "xp": {
+          "type": "number",
+          "description": "Current XP toward next level (0 to 100000000)."
+        },
+        "bestDistance": {
+          "type": "number",
+          "description": "Best distance flown in meters."
+        },
+        "bestScore": {
+          "type": "number",
+          "description": "Highest run score."
+        },
+        "totalCheckpoints": {
+          "type": "number",
+          "description": "Lifetime checkpoints crossed."
+        },
+        "totalFlights": {
+          "type": "number",
+          "description": "Lifetime flights launched."
+        },
+        "unlockedJets": {
+          "type": "array",
+          "description": "Unique list of unlocked jet model IDs (1 to 20 items)."
+        },
+        "equippedJet": {
+          "type": "string",
+          "description": "Currently equipped jet ID.",
+          "maxLength": 40
+        },
+        "upgrades": {
+          "type": "object",
+          "description": "Upgrade levels keyed by engine, magnet, xpSensor, bounty."
+        },
+        "controlMode": {
+          "type": "string",
+          "description": "Preferred steering mode (touch or tilt).",
+          "maxLength": 10
+        },
+        "controlSensitivity": {
+          "type": "number",
+          "description": "Control sensitivity multiplier (0.5 to 1.8)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Server timestamp of the last save sync."
+        }
+      },
+      "required": [
+        "uid",
+        "credits",
+        "level",
+        "xp",
+        "bestDistance",
+        "bestScore",
+        "totalCheckpoints",
+        "totalFlights",
+        "unlockedJets",
+        "equippedJet",
+        "upgrades",
+        "controlMode",
+        "controlSensitivity",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/saves/{userId}": {
+      "schema": "PlayerSave",
+      "description": "Private per-user JET 3D cloud save document, accessible only by its owner."
+    }
+  }
+}

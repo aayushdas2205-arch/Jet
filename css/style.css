@@ -1422,4 +1422,55 @@ body,
   background: #111318;
 }
 
+/* ==================== Cloud Sync & Save Transfer ==================== */
+
+.cloud-section {
+  padding: 16px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  margin-bottom: 12px;
+}
+
+.cloud-heading {
+  margin: 0 0 6px;
+  font-size: 16px;
+  font-weight: 700;
+}
+
+.cloud-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.cloud-hint {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: var(--accent-gold);
+  line-height: 1.4;
+}
+
+.save-code-box {
+  width: 100%;
+  margin-top: 10px;
+  padding: 10px 12px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-main);
+  background: rgba(7, 13, 22, 0.72);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-sm);
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.save-code-box:focus {
+  outline: none;
+  border-color: var(--accent-cyan);
+}
+
+
 
