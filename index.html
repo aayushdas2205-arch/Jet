@@ -60,6 +60,15 @@
           </div>
         </div>
         <div class="hud-actions">
+          <button id="btnCalibrateHud" class="icon-btn hidden" type="button" aria-label="Calibrate Tilt" title="Calibrate Tilt Angle">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round">
+              <circle cx="12" cy="12" r="7"></circle>
+              <line x1="12" y1="2" x2="12" y2="6"></line>
+              <line x1="12" y1="18" x2="12" y2="22"></line>
+              <line x1="2" y1="12" x2="6" y2="12"></line>
+              <line x1="18" y1="12" x2="22" y2="12"></line>
+            </svg>
+          </button>
           <button id="btnSoundHud" class="icon-btn" type="button" aria-label="Toggle Sound" title="Toggle Sound (M)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
@@ -78,10 +87,17 @@
 
     <!-- Bottom Boost & Active Powerups Bar (only visible during flight) -->
     <footer id="flightBar" class="flight-bar hidden">
-      <div class="boost-meter">
-        <span class="boost-label">BOOST <kbd>SPACE</kbd></span>
-        <div class="boost-track">
-          <div id="hudBoostFill" class="boost-fill"></div>
+      <div class="flight-bar-left">
+        <div class="boost-meter">
+          <span class="boost-label">BOOST</span>
+          <div class="boost-track">
+            <div id="hudBoostFill" class="boost-fill"></div>
+          </div>
+        </div>
+        <div id="tiltIndicator" class="tilt-indicator hidden" title="Live tilt direction">
+          <span class="tilt-cross-h"></span>
+          <span class="tilt-cross-v"></span>
+          <span id="tiltDot" class="tilt-dot"></span>
         </div>
       </div>
       <div id="activeBuffs" class="active-buffs"></div>
@@ -153,14 +169,25 @@
             <span id="menuTotalCp" class="mono">0</span>
           </div>
         </div>
+
+        <div class="control-bar" role="group" aria-label="Flight control mode">
+          <div class="mode-toggle">
+            <button id="btnModeTouchMenu" class="mode-btn active" data-mode="touch" type="button">Finger Drag</button>
+            <button id="btnModeTiltMenu" class="mode-btn" data-mode="tilt" type="button">Tilt / Accel</button>
+          </div>
+          <label class="sens-wrap" for="sensSliderMenu">
+            <span>SENS</span>
+            <input id="sensSliderMenu" type="range" min="0.5" max="1.8" step="0.1" value="1" />
+            <span id="sensValMenu" class="mono">1.0x</span>
+          </label>
+        </div>
       </div>
 
       <div class="title-footer">
         <div class="controls-hint">
-          <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or <kbd>Arrows</kbd> Steer</span>
-          <span><kbd>Space</kbd> Afterburner</span>
-          <span><kbd>Drag</kbd> Touch / Mouse</span>
-          <span><kbd>P</kbd> Pause</span>
+          <span><kbd>Drag</kbd> Anywhere to steer</span>
+          <span><kbd>Tilt</kbd> Accelerometer mode</span>
+          <span><kbd>Double-Tap</kbd> or <kbd>BOOST</kbd> Afterburner</span>
         </div>
         <button id="btnMissionsOpen" class="missions-preview-btn" type="button">
           <span class="mission-dot"></span>
@@ -235,6 +262,18 @@
           <div><span class="record-label">DISTANCE</span><span id="pauseDist" class="mono">0 m</span></div>
           <div><span class="record-label">SCORE</span><span id="pauseScore" class="mono">0</span></div>
           <div><span class="record-label">BIOME</span><span id="pauseBiome">Azure Dawn</span></div>
+        </div>
+        <div class="control-bar pause-control-bar" role="group" aria-label="Pause flight controls">
+          <div class="mode-toggle">
+            <button id="btnModeTouchPause" class="mode-btn active" data-mode="touch" type="button">Finger Drag</button>
+            <button id="btnModeTiltPause" class="mode-btn" data-mode="tilt" type="button">Tilt / Accel</button>
+          </div>
+          <label class="sens-wrap" for="sensSliderPause">
+            <span>SENS</span>
+            <input id="sensSliderPause" type="range" min="0.5" max="1.8" step="0.1" value="1" />
+            <span id="sensValPause" class="mono">1.0x</span>
+          </label>
+          <button id="btnCalibratePause" class="btn-ghost full hidden" type="button">Calibrate Tilt Angle</button>
         </div>
         <div class="modal-btn-col">
           <button id="btnResume" class="btn-primary full" type="button">Resume Flight</button>

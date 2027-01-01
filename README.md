@@ -16,13 +16,18 @@ An endless 3D chase-camera jet game built with **Three.js (WebGL)**, Vanilla CSS
 
 ## Controls
 
-| Action | Keys / Input |
+**JET 3D** is designed around effortless **finger-only** and **tilt/accelerometer** controls:
+
+| Action | Input |
 | :--- | :--- |
-| Steer Jet | `W` `A` `S` `D` or `Arrow Keys` / Mouse or Touch Drag |
-| Afterburner Boost | `Space` or `Shift` (or on-screen `BOOST` button on mobile) |
-| Pick Checkpoint Reward | `1`, `2`, `3` or Click |
-| Pause / Resume | `P` or `Esc` |
-| Mute / Unmute Audio | `M` |
+| **Finger Drag Mode** *(default)* | Drag a finger anywhere on the screen (relative steering — your thumb never hides the jet!) |
+| **Tilt / Accelerometer Mode** | Switch to **Tilt / Accel** on Title or Pause; tilt your phone left/right/up/down to fly (auto-calibrates to your holding angle; works in portrait & landscape) |
+| **Re-zero Tilt Angle** | Tap the **Calibrate (`⌖`)** icon during flight or inside Pause |
+| **Afterburner Boost** | **Double-Tap** anywhere in the sky or tap the **BOOST** thumb button (supports multi-touch while steering!) |
+| **Pick Checkpoint Reward** | Tap a reward card |
+| **Pause / Mute** | On-screen Pause / Sound buttons |
+
+*(Mouse/trackpad drag also works on desktop browsers. On iOS Safari, selecting **Tilt / Accel** prompts for motion permission on HTTPS.)*
 
 ## Play Online
 

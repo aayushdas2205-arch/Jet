@@ -147,11 +147,29 @@
       this.jetIdBuilt = null;
       this.tmpColor = new THREE.Color();
 
-      // Input
-      this.keys = new Set();
-      this.pointerActive = false;
-      this.pointerNormX = 0;
-      this.pointerNormY = 0;
+      // Input (Finger drag + Accelerometer tilt)
+      this.activeTouchId = null;
+      this.dragActive = false;
+      this.dragLastX = 0;
+      this.dragLastY = 0;
+      this.dragTargetX = 0;
+      this.dragTargetY = 5.5;
+      this.lastTapTime = 0;
+      this.lastTapX = 0;
+      this.lastTapY = 0;
+
+      // Accelerometer / DeviceOrientation state
+      this.tiltListening = false;
+      this.tiltHasData = false;
+      this.tiltCalibrated = false;
+      this.tiltRawX = 0;
+      this.tiltRawY = 0;
+      this.tiltNeutralX = 0;
+      this.tiltNeutralY = 0;
+      this.tiltSmoothX = 0;
+      this.tiltSmoothY = 0;
+      this.tiltWarnTimer = null;
+      this.orientationHandler = null;
 
       this.initOverlayFX();
       if (!this.initThree()) return;
@@ -481,18 +499,177 @@
       this.renderer.setSize(this.width, this.height, false);
     }
 
+    getScreenAngle() {
+      if (window.screen && window.screen.orientation && typeof window.screen.orientation.angle === 'number') {
+        return window.screen.orientation.angle;
+      }
+      return typeof window.orientation === 'number' ? window.orientation : 0;
+    }
+
+    async enableTiltControl(silentIfUnsupported = false) {
+      if (typeof window.DeviceOrientationEvent === 'undefined') {
+        if (!silentIfUnsupported) {
+          this.cb.onToast?.('Tilt sensor not available on this device', 'gold');
+        }
+        return false;
+      }
+      if (typeof window.DeviceOrientationEvent.requestPermission === 'function') {
+        try {
+          const perm = await window.DeviceOrientationEvent.requestPermission();
+          if (perm !== 'granted') {
+            this.cb.onToast?.('Motion permission denied — using finger drag', 'gold');
+            return false;
+          }
+        } catch {
+          this.cb.onToast?.('Could not enable motion sensor', 'gold');
+          return false;
+        }
+      }
+      this.startTiltListener();
+      return true;
+    }
+
+    startTiltListener() {
+      if (this.tiltListening) {
+        this.calibrateTilt(false);
+        return;
+      }
+      this.tiltListening = true;
+      this.tiltHasData = false;
+      this.tiltCalibrated = false;
+
+      this.orientationHandler = (e) => {
+        if (e.gamma === null || e.beta === null) return;
+        const angle = ((this.getScreenAngle() % 360) + 360) % 360;
+        let rx = e.gamma;
+        let ry = e.beta;
+        if (angle === 90) {
+          rx = e.beta;
+          ry = -e.gamma;
+        } else if (angle === 270) {
+          rx = -e.beta;
+          ry = e.gamma;
+        } else if (angle === 180) {
+          rx = -e.gamma;
+          ry = -e.beta;
+        }
+        this.tiltRawX = rx;
+        this.tiltRawY = ry;
+        if (!this.tiltHasData) {
+          this.tiltHasData = true;
+          clearTimeout(this.tiltWarnTimer);
+          this.calibrateTilt(false);
+        }
+      };
+
+      window.addEventListener('deviceorientation', this.orientationHandler, true);
+      clearTimeout(this.tiltWarnTimer);
+      this.tiltWarnTimer = setTimeout(() => {
+        if (this.save.data.controlMode === 'tilt' && !this.tiltHasData) {
+          this.cb.onToast?.('No tilt sensor detected — drag with finger/mouse', 'gold');
+        }
+      }, 1300);
+    }
+
+    stopTiltListener() {
+      clearTimeout(this.tiltWarnTimer);
+      if (this.tiltListening && this.orientationHandler) {
+        window.removeEventListener('deviceorientation', this.orientationHandler, true);
+      }
+      this.tiltListening = false;
+      this.tiltHasData = false;
+      this.tiltCalibrated = false;
+      this.tiltSmoothX = 0;
+      this.tiltSmoothY = 0;
+    }
+
+    calibrateTilt(announce = true) {
+      if (!this.tiltHasData) return;
+      this.tiltNeutralX = this.tiltRawX;
+      this.tiltNeutralY = this.tiltRawY;
+      this.tiltSmoothX = 0;
+      this.tiltSmoothY = 0;
+      this.tiltCalibrated = true;
+      if (announce) {
+        window.soundEngine.click();
+        this.cb.onToast?.('Tilt calibrated to current angle', 'cyan');
+      }
+    }
+
+    setControlMode(mode) {
+      const next = mode === 'tilt' ? 'tilt' : 'touch';
+      this.save.data.controlMode = next;
+      this.save.save();
+      if (next === 'tilt') {
+        this.enableTiltControl(false);
+      } else {
+        this.stopTiltListener();
+      }
+    }
+
+    beginDrag(x, y, nowMs) {
+      if (this.state !== 'playing') return;
+      window.soundEngine.unlock();
+
+      // Double-tap anywhere on flight canvas triggers Afterburner Boost
+      const dtTap = nowMs - this.lastTapTime;
+      const distTap = Math.hypot(x - this.lastTapX, y - this.lastTapY);
+      if (dtTap > 40 && dtTap < 280 && distTap < 40) {
+        this.triggerBoost();
+        this.lastTapTime = 0;
+      } else {
+        this.lastTapTime = nowMs;
+        this.lastTapX = x;
+        this.lastTapY = y;
+      }
+
+      this.dragActive = true;
+      this.dragLastX = x;
+      this.dragLastY = y;
+      this.dragTargetX = this.jet.x;
+      this.dragTargetY = this.jet.y;
+    }
+
+    moveDrag(x, y) {
+      if (!this.dragActive || this.state !== 'playing') return;
+      const dx = x - this.dragLastX;
+      const dy = y - this.dragLastY;
+      this.dragLastX = x;
+      this.dragLastY = y;
+
+      const sens = clamp(Number(this.save.data.controlSensitivity) || 1.0, 0.5, 1.8);
+      const scaleX = ((this.boundX * 2) / Math.max(260, this.width)) * 1.48 * sens;
+      const scaleY = ((this.maxY - this.minY) / Math.max(260, this.height)) * 1.55 * sens;
+      this.dragTargetX = clamp(this.dragTargetX + dx * scaleX, -this.boundX, this.boundX);
+      this.dragTargetY = clamp(this.dragTargetY - dy * scaleY, this.minY, this.maxY);
+    }
+
+    endDrag() {
+      this.dragActive = false;
+      this.activeTouchId = null;
+    }
+
     bindEvents() {
       window.addEventListener('resize', () => {
         clearTimeout(this.resizeTimer);
         this.resizeTimer = setTimeout(() => this.resize(), 120);
       });
 
+      // Re-calibrate tilt automatically if phone rotates between portrait and landscape
+      window.addEventListener('orientationchange', () => {
+        setTimeout(() => {
+          this.resize();
+          if (this.save.data.controlMode === 'tilt' && this.tiltHasData) {
+            this.calibrateTilt(false);
+          }
+        }, 180);
+      });
+
       // Pause cleanly & avoid GPU drain or giant dt spikes when tab is hidden
       document.addEventListener('visibilitychange', () => {
         this.hidden = document.hidden;
         if (this.hidden) {
-          this.pointerActive = false;
-          this.keys.clear();
+          this.endDrag();
           if (this.state === 'playing') {
             this.togglePause();
           }
@@ -515,18 +692,10 @@
         this.cb.onToast?.('Graphics restored', 'emerald');
       });
 
+      // Keep only utility shortcuts (pause, mute, checkpoint card pick)
       window.addEventListener('keydown', (e) => {
         const k = e.key.toLowerCase();
-        if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) {
-          if (this.state === 'playing' || this.state === 'checkpoint') {
-            e.preventDefault();
-          }
-        }
-        this.keys.add(k);
-
-        if ((k === ' ' || k === 'shift') && this.state === 'playing') {
-          this.triggerBoost();
-        } else if ((k === 'p' || k === 'escape') && (this.state === 'playing' || this.state === 'paused')) {
+        if ((k === 'p' || k === 'escape') && (this.state === 'playing' || this.state === 'paused')) {
           this.togglePause();
         } else if (k === 'm') {
           this.cb.onToggleMute?.();
@@ -535,30 +704,57 @@
         }
       });
 
-      window.addEventListener('keyup', (e) => {
-        this.keys.delete(e.key.toLowerCase());
-      });
-
-      const updatePointer = (e) => {
-        this.pointerNormX = (e.clientX / Math.max(1, this.width)) * 2 - 1;
-        this.pointerNormY = (e.clientY / Math.max(1, this.height)) * 2 - 1;
-      };
-
-      this.canvas.addEventListener('pointerdown', (e) => {
+      // Multi-touch relative finger steering (tracks one dedicated touchId so
+      // tapping BOOST with a second thumb never interrupts or snaps steering!)
+      this.canvas.addEventListener('touchstart', (e) => {
         if (this.state !== 'playing') return;
-        this.pointerActive = true;
-        updatePointer(e);
-        window.soundEngine.unlock();
+        e.preventDefault();
+        if (this.activeTouchId !== null) return;
+        const touch = e.changedTouches[0];
+        if (!touch) return;
+        this.activeTouchId = touch.identifier;
+        this.beginDrag(touch.clientX, touch.clientY, performance.now());
+      }, { passive: false });
+
+      this.canvas.addEventListener('touchmove', (e) => {
+        if (this.activeTouchId === null || this.state !== 'playing') return;
+        e.preventDefault();
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          const touch = e.changedTouches[i];
+          if (touch.identifier === this.activeTouchId) {
+            this.moveDrag(touch.clientX, touch.clientY);
+            break;
+          }
+        }
+      }, { passive: false });
+
+      const onTouchEnd = (e) => {
+        if (this.activeTouchId === null) return;
+        for (let i = 0; i < e.changedTouches.length; i++) {
+          if (e.changedTouches[i].identifier === this.activeTouchId) {
+            this.endDrag();
+            break;
+          }
+        }
+      };
+      this.canvas.addEventListener('touchend', onTouchEnd, { passive: true });
+      this.canvas.addEventListener('touchcancel', onTouchEnd, { passive: true });
+
+      // Mouse drag fallback for desktop/trackpad (uses identical relative delta math)
+      this.canvas.addEventListener('pointerdown', (e) => {
+        if (e.pointerType === 'touch' || this.state !== 'playing') return;
+        this.beginDrag(e.clientX, e.clientY, performance.now());
       });
       window.addEventListener('pointermove', (e) => {
-        if (!this.pointerActive || this.state !== 'playing') return;
-        updatePointer(e);
+        if (e.pointerType === 'touch' || !this.dragActive || this.state !== 'playing') return;
+        this.moveDrag(e.clientX, e.clientY);
       });
-      const endPointer = () => {
-        this.pointerActive = false;
+      const onPointerEnd = (e) => {
+        if (e.pointerType === 'touch') return;
+        this.endDrag();
       };
-      window.addEventListener('pointerup', endPointer);
-      window.addEventListener('pointercancel', endPointer);
+      window.addEventListener('pointerup', onPointerEnd);
+      window.addEventListener('pointercancel', onPointerEnd);
     }
 
     getActiveJet() {
@@ -661,7 +857,16 @@
       this.spawnTimer = 0.9;
       this.collectibleTimer = 0.6;
       this.shake = 0;
-      this.pointerActive = false;
+      this.endDrag();
+      this.dragTargetX = this.jet.x;
+      this.dragTargetY = this.jet.y;
+      if (this.save.data.controlMode === 'tilt') {
+        this.enableTiltControl(true).then((ok) => {
+          if (ok && this.tiltHasData) this.calibrateTilt(false);
+        });
+      } else {
+        this.stopTiltListener();
+      }
       this.triggerFlash('#ffffff', 0.22);
 
       this.save.data.totalFlights += 1;
@@ -681,18 +886,22 @@
       this.jet.yaw = 0;
       this.jet.shields = this.getActiveJet().perks.startShield;
       this.refreshJetModel();
-      this.pointerActive = false;
+      this.endDrag();
       this.cb.onStateChange?.(this.state);
     }
 
     togglePause() {
       if (this.state === 'playing') {
         this.state = 'paused';
+        this.endDrag();
         window.soundEngine.click();
         this.cb.onStateChange?.(this.state);
       } else if (this.state === 'paused') {
         this.state = 'playing';
         this.lastFrame = performance.now();
+        if (this.save.data.controlMode === 'tilt' && this.tiltHasData) {
+          this.calibrateTilt(false);
+        }
         window.soundEngine.click();
         this.cb.onStateChange?.(this.state);
       }
@@ -830,23 +1039,37 @@
         if (this.comboTimer <= 0) this.combo = 0;
       }
 
-      const moveSpeed = 16.5 * mults.handling;
-      let ix = 0;
-      let iy = 0;
-      if (this.keys.has('arrowleft') || this.keys.has('a')) ix -= 1;
-      if (this.keys.has('arrowright') || this.keys.has('d')) ix += 1;
-      if (this.keys.has('arrowup') || this.keys.has('w')) iy += 1;
-      if (this.keys.has('arrowdown') || this.keys.has('s')) iy -= 1;
+      const moveSpeed = 17.5 * mults.handling;
+      const sens = clamp(Number(this.save.data.controlSensitivity) || 1.0, 0.5, 1.8);
+      const isTiltMode = this.save.data.controlMode === 'tilt';
 
-      if (ix !== 0 || iy !== 0) {
-        const len = Math.hypot(ix, iy);
-        this.jet.vx = lerp(this.jet.vx, (ix / len) * moveSpeed, dt * 10);
-        this.jet.vy = lerp(this.jet.vy, (iy / len) * moveSpeed * 0.85, dt * 10);
-      } else if (this.pointerActive) {
-        const tx = clamp(this.pointerNormX * this.boundX * 1.15, -this.boundX, this.boundX);
-        const ty = clamp(lerp(this.maxY, this.minY, (this.pointerNormY + 1) / 2), this.minY, this.maxY);
-        this.jet.vx = lerp(this.jet.vx, (tx - this.jet.x) * 6.5, dt * 11);
-        this.jet.vy = lerp(this.jet.vy, (ty - this.jet.y) * 6.5, dt * 11);
+      if (isTiltMode && this.tiltHasData && this.tiltCalibrated) {
+        const deadzone = 1.6;
+        const rawDx = this.tiltRawX - this.tiltNeutralX;
+        const rawDy = this.tiltRawY - this.tiltNeutralY;
+        const cleanX = Math.abs(rawDx) < deadzone ? 0 : rawDx - Math.sign(rawDx) * deadzone;
+        const cleanY = Math.abs(rawDy) < deadzone ? 0 : rawDy - Math.sign(rawDy) * deadzone;
+        // Full deflection around ~17 degrees scaled by sensitivity
+        const range = 17 / sens;
+        const normX = clamp(cleanX / range, -1, 1);
+        const normY = clamp(-cleanY / range, -1, 1);
+        this.tiltSmoothX = lerp(this.tiltSmoothX, normX, 1 - Math.exp(-10 * dt));
+        this.tiltSmoothY = lerp(this.tiltSmoothY, normY, 1 - Math.exp(-10 * dt));
+
+        if (this.dragActive) {
+          // Allow finger drag nudging even while in Tilt mode
+          this.jet.vx = lerp(this.jet.vx, (this.dragTargetX - this.jet.x) * 11, dt * 14);
+          this.jet.vy = lerp(this.jet.vy, (this.dragTargetY - this.jet.y) * 11, dt * 14);
+        } else {
+          this.jet.vx = lerp(this.jet.vx, this.tiltSmoothX * moveSpeed * 1.08, dt * 12);
+          this.jet.vy = lerp(this.jet.vy, this.tiltSmoothY * moveSpeed * 0.92, dt * 12);
+          this.dragTargetX = this.jet.x;
+          this.dragTargetY = this.jet.y;
+        }
+      } else if (this.dragActive) {
+        // Smooth relative finger drag steering (zero snapping, thumb never covers jet)
+        this.jet.vx = lerp(this.jet.vx, (this.dragTargetX - this.jet.x) * 11.5, dt * 14);
+        this.jet.vy = lerp(this.jet.vy, (this.dragTargetY - this.jet.y) * 11.5, dt * 14);
       } else {
         this.jet.vx = lerp(this.jet.vx, 0, dt * 8);
         this.jet.vy = lerp(this.jet.vy, 0, dt * 8);
@@ -1634,6 +1857,10 @@
         boost: this.jet.boost,
         boostActive: this.jet.boostTimer > 0,
         magnetTimer: this.jet.magnetTimer,
+        controlMode: this.save.data.controlMode,
+        tiltActive: this.save.data.controlMode === 'tilt' && this.tiltHasData,
+        tiltX: this.tiltSmoothX,
+        tiltY: this.tiltSmoothY,
       };
     }
 

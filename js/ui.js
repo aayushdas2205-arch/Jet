@@ -35,10 +35,23 @@
     hudBoostFill: $('hudBoostFill'),
     activeBuffs: $('activeBuffs'),
     btnBoostTouch: $('btnBoostTouch'),
+    btnCalibrateHud: $('btnCalibrateHud'),
+    tiltIndicator: $('tiltIndicator'),
+    tiltDot: $('tiltDot'),
     btnSoundHud: $('btnSoundHud'),
     btnSoundMenu: $('btnSoundMenu'),
     btnPause: $('btnPause'),
     toastStack: $('toastStack'),
+
+    btnModeTouchMenu: $('btnModeTouchMenu'),
+    btnModeTiltMenu: $('btnModeTiltMenu'),
+    sensSliderMenu: $('sensSliderMenu'),
+    sensValMenu: $('sensValMenu'),
+    btnModeTouchPause: $('btnModeTouchPause'),
+    btnModeTiltPause: $('btnModeTiltPause'),
+    sensSliderPause: $('sensSliderPause'),
+    sensValPause: $('sensValPause'),
+    btnCalibratePause: $('btnCalibratePause'),
 
     titleOverlay: $('titleOverlay'),
     menuLevel: $('menuLevel'),
@@ -194,6 +207,22 @@
       if (snap.boostActive) buffs += '<span class="buff-tag" style="color:#fbbf24">BOOST</span>';
       if (magSec > 0) buffs += `<span class="buff-tag" style="color:#34d399">MAG ${magSec}s</span>`;
       els.activeBuffs.innerHTML = buffs;
+    }
+
+    const isTilt = snap.controlMode === 'tilt';
+    if (lastHud.isTilt !== isTilt) {
+      lastHud.isTilt = isTilt;
+      els.tiltIndicator.classList.toggle('hidden', !isTilt);
+      els.btnCalibrateHud.classList.toggle('hidden', !isTilt);
+    }
+    if (isTilt) {
+      const tx = ((snap.tiltX || 0) * 12).toFixed(1);
+      const ty = (-(snap.tiltY || 0) * 12).toFixed(1);
+      const tKey = `${tx}_${ty}`;
+      if (lastHud.tiltPos !== tKey) {
+        lastHud.tiltPos = tKey;
+        els.tiltDot.style.transform = `translate(${tx}px, ${ty}px)`;
+      }
     }
   }
 
@@ -533,6 +562,37 @@
     });
   }
 
+  function syncControlUI() {
+    const mode = save.data.controlMode === 'tilt' ? 'tilt' : 'touch';
+    const sens = Number(save.data.controlSensitivity || 1.0).toFixed(1);
+    els.btnModeTouchMenu.classList.toggle('active', mode === 'touch');
+    els.btnModeTiltMenu.classList.toggle('active', mode === 'tilt');
+    els.btnModeTouchPause.classList.toggle('active', mode === 'touch');
+    els.btnModeTiltPause.classList.toggle('active', mode === 'tilt');
+    els.btnCalibratePause.classList.toggle('hidden', mode !== 'tilt');
+    els.btnCalibrateHud.classList.toggle('hidden', mode !== 'tilt');
+    els.tiltIndicator.classList.toggle('hidden', mode !== 'tilt');
+
+    els.sensSliderMenu.value = sens;
+    els.sensSliderPause.value = sens;
+    els.sensValMenu.textContent = `${sens}x`;
+    els.sensValPause.textContent = `${sens}x`;
+  }
+
+  function applyModeSelection(mode) {
+    window.soundEngine.click();
+    game.setControlMode(mode);
+    syncControlUI();
+    showToast(mode === 'tilt' ? 'Tilt / Accelerometer Mode' : 'Finger Drag Mode', 'cyan');
+  }
+
+  function applySensitivity(val) {
+    const clamped = Math.min(1.8, Math.max(0.5, Number(val) || 1.0));
+    save.data.controlSensitivity = clamped;
+    save.save();
+    syncControlUI();
+  }
+
   // ==================== Button bindings ====================
 
   els.btnPlay.addEventListener('click', () => game.startRun());
@@ -542,7 +602,29 @@
   els.btnSoundHud.addEventListener('click', toggleMute);
   els.btnSoundMenu.addEventListener('click', toggleMute);
   els.btnPause.addEventListener('click', () => game.togglePause());
-  els.btnBoostTouch.addEventListener('click', () => game.triggerBoost());
+
+  // Zero-delay multi-touch BOOST thumb trigger
+  els.btnBoostTouch.addEventListener('touchstart', (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    game.triggerBoost();
+  }, { passive: false });
+  els.btnBoostTouch.addEventListener('click', (e) => {
+    e.stopPropagation();
+    game.triggerBoost();
+  });
+
+  els.btnCalibrateHud.addEventListener('click', () => game.calibrateTilt(true));
+  els.btnCalibratePause.addEventListener('click', () => game.calibrateTilt(true));
+
+  els.btnModeTouchMenu.addEventListener('click', () => applyModeSelection('touch'));
+  els.btnModeTiltMenu.addEventListener('click', () => applyModeSelection('tilt'));
+  els.btnModeTouchPause.addEventListener('click', () => applyModeSelection('touch'));
+  els.btnModeTiltPause.addEventListener('click', () => applyModeSelection('tilt'));
+
+  els.sensSliderMenu.addEventListener('input', (e) => applySensitivity(e.target.value));
+  els.sensSliderPause.addEventListener('input', (e) => applySensitivity(e.target.value));
+
   els.btnResume.addEventListener('click', () => game.togglePause());
   els.btnRestartPause.addEventListener('click', () => game.startRun());
   els.btnQuitMenu.addEventListener('click', () => game.returnToMenu());
@@ -561,5 +643,6 @@
   });
 
   // Initial menu paint
+  syncControlUI();
   refreshMenu();
 })();

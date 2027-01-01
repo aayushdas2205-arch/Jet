@@ -1236,3 +1236,143 @@ button:disabled {
     justify-content: center;
   }
 }
+
+/* ==================== Finger & Tilt Controls ==================== */
+
+html,
+body,
+#gameCanvas {
+  overscroll-behavior: none;
+}
+
+.flight-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.boost-touch-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: auto;
+  min-width: 92px;
+  min-height: 44px;
+  padding: 10px 20px;
+  font-size: 13px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: #111318;
+  background: var(--accent-primary);
+  border-radius: 999px;
+  box-shadow: 0 8px 24px rgba(255, 107, 53, 0.36);
+}
+
+.tilt-indicator {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  background: var(--surface-glass);
+  border: 1px solid var(--border-strong);
+  backdrop-filter: blur(10px);
+  flex-shrink: 0;
+}
+
+.tilt-cross-h,
+.tilt-cross-v {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.18);
+}
+
+.tilt-cross-h {
+  left: 6px;
+  right: 6px;
+  top: 50%;
+  height: 1px;
+}
+
+.tilt-cross-v {
+  top: 6px;
+  bottom: 6px;
+  left: 50%;
+  width: 1px;
+}
+
+.tilt-dot {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 10px;
+  height: 10px;
+  margin: -5px 0 0 -5px;
+  border-radius: 50%;
+  background: var(--accent-cyan);
+  box-shadow: 0 0 8px rgba(76, 212, 232, 0.8);
+  transform: translate(0px, 0px);
+}
+
+.control-bar {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+  padding: 8px 12px;
+  background: var(--surface-glass);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  backdrop-filter: blur(12px);
+}
+
+.pause-control-bar {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  margin: 0 0 14px;
+  gap: 10px;
+  background: var(--surface-elevated);
+}
+
+.mode-toggle {
+  display: inline-flex;
+  gap: 4px;
+  padding: 3px;
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: var(--radius-sm);
+}
+
+.mode-btn {
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--text-muted);
+  border-radius: 7px;
+  white-space: nowrap;
+}
+
+.mode-btn:hover {
+  color: var(--text-main);
+}
+
+.mode-btn.active {
+  background: var(--text-main);
+  color: #111318;
+}
+
+.sens-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.sens-wrap input[type="range"] {
+  width: 86px;
+  accent-color: var(--accent-cyan);
+  cursor: pointer;
+}
+

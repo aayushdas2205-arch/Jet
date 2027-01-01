@@ -463,6 +463,8 @@
       },
       missions: [createMission(1, 0), createMission(1, 1), createMission(1, 2)],
       soundEnabled: true,
+      controlMode: 'touch',
+      controlSensitivity: 1.0,
     };
   }
 
@@ -480,6 +482,8 @@
         const merged = {
           ...base,
           ...parsed,
+          controlMode: parsed.controlMode === 'tilt' ? 'tilt' : 'touch',
+          controlSensitivity: Math.min(1.8, Math.max(0.5, Number(parsed.controlSensitivity) || 1.0)),
           upgrades: { ...base.upgrades, ...(parsed.upgrades || {}) },
           unlockedJets: Array.isArray(parsed.unlockedJets) && parsed.unlockedJets.length
             ? [...new Set(['sparrow', ...parsed.unlockedJets])]
