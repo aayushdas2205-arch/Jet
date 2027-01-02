@@ -10,46 +10,63 @@
           "description": "Firebase Auth UID of the save owner (immutable).",
           "maxLength": 128
         },
+        "callsign": {
+          "type": "string",
+          "description": "Optional public pilot callsign shown on leaderboards (0 to 18 safe characters).",
+          "maxLength": 18
+        },
         "credits": {
-          "type": "number",
+          "type": "integer",
           "description": "Player credit balance (0 to 100000000)."
         },
         "level": {
-          "type": "number",
+          "type": "integer",
           "description": "Pilot level (1 to 10000)."
         },
         "xp": {
-          "type": "number",
+          "type": "integer",
           "description": "Current XP toward next level (0 to 100000000)."
         },
         "bestDistance": {
-          "type": "number",
+          "type": "integer",
           "description": "Best distance flown in meters."
         },
         "bestScore": {
-          "type": "number",
+          "type": "integer",
           "description": "Highest run score."
         },
         "totalCheckpoints": {
-          "type": "number",
+          "type": "integer",
           "description": "Lifetime checkpoints crossed."
         },
         "totalFlights": {
-          "type": "number",
+          "type": "integer",
           "description": "Lifetime flights launched."
         },
         "unlockedJets": {
           "type": "array",
-          "description": "Unique list of unlocked jet model IDs (1 to 20 items)."
+          "description": "Unique list of unlocked jet model IDs from the 12-jet allowlist (1 to 12 items)."
         },
         "equippedJet": {
           "type": "string",
-          "description": "Currently equipped jet ID.",
+          "description": "Currently equipped jet ID (must be present in unlockedJets).",
           "maxLength": 40
+        },
+        "unlockedPerks": {
+          "type": "array",
+          "description": "Unique list of unlocked permanent perk IDs from the 8-perk allowlist (0 to 8 items)."
+        },
+        "equippedPerks": {
+          "type": "array",
+          "description": "Unique list of equipped perk IDs (0 to 3 items, subset of unlockedPerks)."
+        },
+        "claimedWeeks": {
+          "type": "array",
+          "description": "Unique list of UTC ISO week keys (YYYY-Www) whose weekly rewards were claimed (up to 52 items)."
         },
         "upgrades": {
           "type": "object",
-          "description": "Upgrade levels keyed by engine, magnet, xpSensor, bounty."
+          "description": "Upgrade integer levels keyed by engine, magnet, xpSensor, bounty, cannon."
         },
         "controlMode": {
           "type": "string",
@@ -62,11 +79,13 @@
         },
         "updatedAt": {
           "type": "string",
-          "description": "Server timestamp of the last save sync."
+          "format": "date-time",
+          "description": "Firestore server timestamp of the last save sync (enforced == request.time)."
         }
       },
       "required": [
         "uid",
+        "callsign",
         "credits",
         "level",
         "xp",
@@ -76,9 +95,70 @@
         "totalFlights",
         "unlockedJets",
         "equippedJet",
+        "unlockedPerks",
+        "equippedPerks",
+        "claimedWeeks",
         "upgrades",
         "controlMode",
         "controlSensitivity",
+        "updatedAt"
+      ]
+    },
+    "LeaderboardEntry": {
+      "title": "Leaderboard Entry",
+      "description": "Public, non-PII ranking entry displayed on global and weekly JET 3D leaderboards.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the entry owner (immutable).",
+          "maxLength": 128
+        },
+        "pilotName": {
+          "type": "string",
+          "description": "Public display callsign (1 to 20 safe chars; never email or phone).",
+          "maxLength": 20
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest score recorded for this board (0 to 1000000000)."
+        },
+        "bestDistance": {
+          "type": "integer",
+          "description": "Distance in meters of best run (0 to 100000000)."
+        },
+        "bestCheckpoints": {
+          "type": "integer",
+          "description": "Checkpoints reached on best run (0 to 100000)."
+        },
+        "jetId": {
+          "type": "string",
+          "description": "Jet model ID flown on best run (must be in the 12-jet allowlist).",
+          "maxLength": 40
+        },
+        "level": {
+          "type": "integer",
+          "description": "Pilot level when score was posted (1 to 10000)."
+        },
+        "weekKey": {
+          "type": "string",
+          "description": "UTC ISO week key (YYYY-Www), required and immutable on weekly entries only.",
+          "maxLength": 8
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Firestore server timestamp of last update (enforced == request.time)."
+        }
+      },
+      "required": [
+        "uid",
+        "pilotName",
+        "bestScore",
+        "bestDistance",
+        "bestCheckpoints",
+        "jetId",
+        "level",
         "updatedAt"
       ]
     }
@@ -87,6 +167,14 @@
     "/saves/{userId}": {
       "schema": "PlayerSave",
       "description": "Private per-user JET 3D cloud save document, accessible only by its owner."
+    },
+    "/leaderboards_global/{userId}": {
+      "schema": "LeaderboardEntry",
+      "description": "Public non-PII global high-score leaderboard, readable by all, writable only by document owner."
+    },
+    "/leaderboards_weekly/{weekKey}/entries/{userId}": {
+      "schema": "LeaderboardEntry",
+      "description": "Public non-PII weekly leaderboard partitioned by UTC ISO week (YYYY-Www) for automatic resets."
     }
   }
 }

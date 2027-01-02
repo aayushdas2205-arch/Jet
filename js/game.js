@@ -12,6 +12,7 @@
     createObstacleMesh,
     createCollectibleMesh,
     createCheckpointPortal,
+    createCorridorArch,
     disposeObject,
   } = window.JET_3D;
 
@@ -152,6 +153,10 @@
       this.trailSpawnAccum = 0;
       this.scenery = [];
       this.clouds = [];
+      this.arches = [];
+      this.archTimer = 1.6;
+      this.windX = 0;
+      this.windPhase = 0;
       this.spawnTimer = 1.1;
       this.collectibleTimer = 0.7;
       this.shake = 0;
@@ -811,16 +816,35 @@
       return this.save.getJet();
     }
 
+    hasPerk(id) {
+      return Array.isArray(this.save.data.equippedPerks) && this.save.data.equippedPerks.includes(id);
+    }
+
     getUpgradeMultipliers() {
       const jet = this.getActiveJet();
-      const u = this.save.data.upgrades;
+      const u = this.save.data.upgrades || {};
+      const jp = jet.perks || {};
+      const cannonLvl = u.cannon || 0;
+      const windbreaker = this.hasPerk('windbreaker');
+      const hyperCap = this.hasPerk('hyper_cap');
+      const goldRush = this.hasPerk('gold_rush');
       return {
-        handling: jet.perks.handling * (1 + u.engine * 0.06),
-        boostRate: jet.perks.boostRate * (1 + u.engine * 0.06),
-        magnetRadius: (4.6 + u.magnet * 0.85) * jet.perks.magnet,
-        xpMult: jet.perks.xp * (1 + u.xpSensor * 0.1),
-        bountyMult: jet.perks.credits * (1 + u.bounty * 0.1),
-        startShield: jet.perks.startShield,
+        handling: (jp.handling || 1) * (1 + (u.engine || 0) * 0.06),
+        boostRate: (jp.boostRate || 1) * (1 + (u.engine || 0) * 0.06) * (windbreaker ? 1.2 : 1),
+        magnetRadius: (4.6 + (u.magnet || 0) * 0.85) * (jp.magnet || 1),
+        xpMult: (jp.xp || 1) * (1 + (u.xpSensor || 0) * 0.1),
+        bountyMult: (jp.credits || 1) * (1 + (u.bounty || 0) * 0.1) * (goldRush ? 1.3 : 1),
+        startShield: (jp.startShield || 0) + (this.hasPerk('aegis_core') ? 1 : 0),
+        maxHull: 3 + (jp.hullBonus || 0) + (this.hasPerk('hull_plate') ? 1 : 0),
+        ammoMax: 5 + (jp.ammoBonus || 0) + (this.hasPerk('ext_mag') ? 3 : 0),
+        reloadDuration: Number((2.5 * (jp.reloadMult || 1) * Math.max(0.45, 1 - cannonLvl * 0.06) * (this.hasPerk('rapid_reload') ? 0.65 : 1)).toFixed(2)),
+        blastMult: (jp.blastMult || 1) * (hyperCap ? 1.45 : 1),
+        killXpMult: hyperCap ? 1.45 : 1,
+        killScoreBonus: cannonLvl * 18,
+        flipDuration: Number((0.62 / (jp.flipSpeed || 1)).toFixed(2)),
+        flipImpulse: this.hasPerk('flip_impulse'),
+        nearMissBoost: jp.nearMissBoost || 1,
+        windResist: windbreaker ? 0.2 : 1.0,
       };
     }
 
@@ -838,6 +862,11 @@
         this.scene.remove(c.mesh);
       }
       this.collectibles.length = 0;
+
+      for (const ar of this.arches) {
+        this.scene.remove(ar.mesh);
+      }
+      this.arches.length = 0;
 
       for (const p of this.particlePool) {
         p.active = false;
@@ -870,6 +899,9 @@
       this.prevBiomeIdx = 0;
       this.biomeBlend = 1;
       this.cycle = 1;
+      this.windX = 0;
+      this.windPhase = 0;
+      this.archTimer = 1.4;
       this.applyBiomeVisuals(1, true);
 
       this.baseSpeed = 48;
@@ -898,22 +930,22 @@
         roll: 0,
         pitch: 0,
         yaw: 0,
-        hull: 3,
-        maxHull: 3,
+        hull: mults.maxHull,
+        maxHull: mults.maxHull,
         shields: mults.startShield,
         invuln: 1.25,
         boost: 100,
         boostTimer: 0,
         magnetTimer: 0,
-        ammoMax: 5,
-        ammo: 5,
+        ammoMax: mults.ammoMax,
+        ammo: mults.ammoMax,
         fireCooldown: 0,
         reloading: false,
         reloadTimer: 0,
-        reloadDuration: 2.5,
+        reloadDuration: mults.reloadDuration,
         flipActive: false,
         flipTimer: 0,
-        flipDuration: 0.62,
+        flipDuration: mults.flipDuration,
         flipDir: 1,
         flipCooldown: 0,
       };
@@ -944,6 +976,7 @@
       if (!this.renderer) return;
       this.clearDynamicEntities();
       this.state = 'menu';
+      this.windX = 0;
       this.jet.x = 4.2;
       this.jet.y = 6.1;
       this.jet.roll = 0;
@@ -953,7 +986,7 @@
       this.jet.flipTimer = 0;
       this.jet.flipCooldown = 0;
       this.menuFlipTimer = 2.6;
-      this.jet.shields = this.getActiveJet().perks.startShield;
+      this.jet.shields = this.getUpgradeMultipliers().startShield;
       this.refreshJetModel();
       this.endDrag();
       this.cb.onStateChange?.(this.state);
@@ -997,6 +1030,11 @@
       this.jet.flipDir = dir >= 0 ? 1 : -1;
       this.jet.flipCooldown = allowMenu ? 1.5 : 0.78;
       if (this.state === 'playing') {
+        const mults = this.getUpgradeMultipliers();
+        if (mults.flipImpulse) {
+          this.jet.invuln = Math.max(this.jet.invuln, 0.55);
+          this.jet.boost = Math.min(100, this.jet.boost + 10);
+        }
         window.soundEngine.flip();
       }
       return true;
@@ -1062,7 +1100,9 @@
         meteor: 'METEOR SHATTERED',
         missile: 'MISSILE INTERCEPTED',
         storm: 'STORM CLEARED',
+        sweeper: 'SWEEPER DESTROYED',
       };
+      const hitRadius = 1.85 * mults.blastMult;
 
       for (const b of this.bulletPool) {
         if (!b.active) continue;
@@ -1086,13 +1126,15 @@
           if (ob.z > b.prevZ + 2.8 || ob.z < b.z - 2.8) continue;
 
           const dist = this.getObstacleDistance(ob, b.x, b.y);
-          if (dist <= 1.85) {
+          if (dist <= hitRadius) {
             hit = true;
-            if (ob.kind === 'mine' || ob.kind === 'meteor' || ob.kind === 'missile' || ob.kind === 'storm') {
-              const pts = Math.round(80 * this.multiplier);
+            if (ob.kind === 'mine' || ob.kind === 'meteor' || ob.kind === 'missile' || ob.kind === 'storm' || ob.kind === 'sweeper') {
+              const basePts = ob.kind === 'sweeper' ? 110 : 80;
+              const baseXp = ob.kind === 'sweeper' ? 12 : 8;
+              const pts = Math.round((basePts + mults.killScoreBonus) * this.multiplier);
               this.score += pts;
-              this.awardXp(Math.round(8 * mults.xpMult), false);
-              const burstColor = ob.kind === 'storm' ? 0xfde047 : 0xff8a3d;
+              this.awardXp(Math.round(baseXp * mults.xpMult * mults.killXpMult), false);
+              const burstColor = ob.kind === 'storm' ? 0xfde047 : ob.kind === 'sweeper' ? 0xf472b6 : 0xff8a3d;
               this.emitBurst(ob.x, ob.y, ob.z, 18, burstColor, 17);
               this.shake = Math.max(this.shake, 0.25);
               window.soundEngine.explode();
@@ -1202,7 +1244,7 @@
         this.jetObj.group.position.set(this.jet.x, this.jet.y, 0);
         this.jetObj.group.rotation.order = 'YXZ';
         this.jetObj.group.rotation.set(this.jet.pitch, this.jet.yaw, this.jet.roll + this.getSideFlipAngle());
-        this.jetObj.update(this.time, false, this.getActiveJet().perks.startShield > 0);
+        this.jetObj.update(this.time, false, this.getUpgradeMultipliers().startShield > 0);
         this.shadowDisc.position.set(this.jet.x, -0.35, 0);
         this.shadowDisc.scale.setScalar(clamp(1.2 - this.jet.y * 0.05, 0.45, 1));
         this.magnetRing.visible = false;
@@ -1215,10 +1257,24 @@
       }
 
       const mults = this.getUpgradeMultipliers();
-      const diffScale = 1 + Math.min(1.35, this.checkpoints * 0.08);
+      const biome = BIOMES[this.biomeIdx];
+      const diffScale = 1 + Math.min(1.85, this.checkpoints * 0.105);
       const targetSpeed = this.baseSpeed * diffScale * (this.jet.boostTimer > 0 ? 1.56 : 1);
       this.speed = lerp(this.speed, targetSpeed, dt * 4);
       this.scrollDist += this.speed * dt;
+
+      // Crosswind gusts start after CP 0 so the opening remains welcoming.
+      const gustStrength = this.checkpoints === 0
+        ? 0
+        : Math.max(biome.windStrength || 0, this.checkpoints >= 2 ? Math.min(0.95, 0.22 + this.checkpoints * 0.08) : 0);
+      if (gustStrength > 0.05) {
+        this.windPhase += dt * (0.48 + gustStrength * 0.25);
+        const wave = Math.sin(this.windPhase);
+        const shaped = wave * wave * wave; // Smooth gust peaks with calm troughs
+        this.windX = lerp(this.windX, shaped * gustStrength * 5.2, dt * 2.5);
+      } else {
+        this.windX = lerp(this.windX, 0, dt * 3);
+      }
 
       const deltaMeters = this.speed * dt * 0.72;
       this.distance += deltaMeters;
@@ -1308,7 +1364,8 @@
         this.jet.vy = lerp(this.jet.vy, 0, dt * 8);
       }
 
-      this.jet.x = clamp(this.jet.x + this.jet.vx * dt, -this.boundX, this.boundX);
+      const windPush = this.windX * mults.windResist;
+      this.jet.x = clamp(this.jet.x + (this.jet.vx + windPush) * dt, -this.boundX, this.boundX);
       this.jet.y = clamp(this.jet.y + this.jet.vy * dt, this.minY, this.maxY);
 
       this.jet.roll = lerp(this.jet.roll, clamp(-this.jet.vx * 0.048, -0.78, 0.78), dt * 12);
@@ -1368,11 +1425,21 @@
         this.checkpointGate = { mesh, z: -148, passed: false };
       }
 
+      this.archTimer -= dt;
+      if (this.archTimer <= 0) {
+        const archColorHex = parseInt((biome.archColor || biome.obstacleEdge).replace('#', ''), 16);
+        const archMesh = createCorridorArch(archColorHex);
+        archMesh.position.set(0, 0, -162);
+        this.scene.add(archMesh);
+        this.arches.push({ mesh: archMesh, z: -162 });
+        this.archTimer = clamp(105 / Math.max(30, this.speed), 1.0, 2.5);
+      }
+
       this.spawnTimer -= dt;
       if (this.spawnTimer <= 0 && (!this.checkpointGate || this.checkpointGate.z > -115)) {
         this.spawnObstaclePattern();
-        const baseInt = Math.max(0.58, 1.32 - this.checkpoints * 0.055);
-        this.spawnTimer = baseInt * (0.86 + Math.random() * 0.28);
+        const baseInt = Math.max(0.44, 1.32 - this.checkpoints * 0.068);
+        this.spawnTimer = baseInt * (0.84 + Math.random() * 0.28);
       }
 
       this.collectibleTimer -= dt;
@@ -1418,6 +1485,16 @@
         if (s.position.z > 18) s.position.z -= 206.4;
       }
 
+      for (let i = this.arches.length - 1; i >= 0; i--) {
+        const ar = this.arches[i];
+        ar.z += this.speed * dt;
+        ar.mesh.position.z = ar.z;
+        if (ar.z > 18) {
+          this.scene.remove(ar.mesh);
+          this.arches.splice(i, 1);
+        }
+      }
+
       for (const c of this.clouds) {
         c.position.z += this.speed * 0.42 * dt;
         if (c.position.z > 22) {
@@ -1432,15 +1509,19 @@
         const biome = BIOMES[this.biomeIdx];
         const pos = this.weatherPoints.geometry.attributes.position;
         for (let i = 0; i < pos.count; i++) {
+          let wx = pos.getX(i) + this.windX * 1.45 * dt;
           let wy = pos.getY(i);
           let wz = pos.getZ(i) + this.speed * 0.9 * dt;
           if (biome.weather === 'rain') wy -= 28 * dt;
           else if (biome.weather === 'snow') wy -= 6 * dt;
           else wy += Math.sin(this.time * 2 + i) * 1.2 * dt;
 
+          if (wx > 28) wx = -28;
+          if (wx < -28) wx = 28;
           if (wz > 14) wz = -140;
           if (wy < -1) wy = 24;
           if (wy > 25) wy = 1;
+          pos.setX(i, wx);
           pos.setY(i, wy);
           pos.setZ(i, wz);
         }
@@ -1493,7 +1574,7 @@
       const roll = Math.random();
       const spawnZ = -152;
 
-      if (cp >= 2 && roll < 0.18) {
+      const spawnMissile = (zOff = 0) => {
         const x = (Math.random() * 2 - 1) * (this.boundX - 1.5);
         const y = this.minY + 0.8 + Math.random() * (this.maxY - this.minY - 1.6);
         const lineGeo = new THREE.BufferGeometry().setFromPoints([
@@ -1504,32 +1585,65 @@
         const line = new THREE.Line(lineGeo, lineMat);
         this.scene.add(line);
         const mesh = createObstacleMesh('missile', {}, mainHex, edgeHex);
-        mesh.position.set(x, y, spawnZ);
+        mesh.position.set(x, y, spawnZ + zOff);
         mesh.visible = false;
         this.scene.add(mesh);
         this.obstacles.push({
           kind: 'missile',
           mesh,
           telegraphLine: line,
-          telegraph: 0.85,
+          telegraph: Math.max(0.62, 0.85 - cp * 0.02),
           x,
           y,
-          z: spawnZ,
+          z: spawnZ + zOff,
           r: 1.35,
-          vz: this.speed * 1.65,
+          vz: this.speed * 1.72,
+          nearMissed: false,
+        });
+      };
+
+      // Missile (twin missiles at CP 5+)
+      if (cp >= 2 && roll < 0.17) {
+        spawnMissile(0);
+        if (cp >= 5 && Math.random() < 0.45) {
+          spawnMissile(-18);
+        }
+        return;
+      }
+
+      // Sweeping horizontal drone hazard (destroyable with cannon!)
+      if (cp >= 1 && roll < 0.31) {
+        const y = this.minY + 1.0 + Math.random() * (this.maxY - this.minY - 2.0);
+        const mesh = createObstacleMesh('sweeper', {}, mainHex, edgeHex);
+        const amp = 4.2 + Math.random() * 3.8;
+        const baseX = (Math.random() * 2 - 1) * Math.max(1, this.boundX - amp - 1.5);
+        mesh.position.set(baseX, y, spawnZ);
+        this.scene.add(mesh);
+        this.obstacles.push({
+          kind: 'sweeper',
+          mesh,
+          baseX,
+          x: baseX,
+          y,
+          z: spawnZ,
+          w: 3.4,
+          h: 1.4,
+          sweepAmp: amp,
+          sweepSpeed: 1.8 + Math.min(1.6, cp * 0.14) + Math.random() * 0.4,
+          phase: Math.random() * Math.PI * 2,
           nearMissed: false,
         });
         return;
       }
 
-      if (cp >= 1 && roll < 0.42) {
-        const count = cp >= 3 ? 2 : 1;
+      if (cp >= 1 && roll < 0.49) {
+        const count = cp >= 4 ? 3 : cp >= 2 ? 2 : 1;
         for (let i = 0; i < count; i++) {
           const x = (Math.random() * 2 - 1) * (this.boundX - 1.4);
           const y = this.minY + 1 + Math.random() * (this.maxY - this.minY - 2);
           const r = 1.2 + Math.random() * 0.45;
           const mesh = createObstacleMesh('mine', { r }, mainHex, edgeHex);
-          mesh.position.set(x, y, spawnZ - i * 14);
+          mesh.position.set(x, y, spawnZ - i * 13);
           this.scene.add(mesh);
           this.obstacles.push({
             kind: 'mine',
@@ -1537,19 +1651,19 @@
             x,
             baseY: y,
             y,
-            z: spawnZ - i * 14,
+            z: spawnZ - i * 13,
             r,
             phase: Math.random() * Math.PI * 2,
-            amp: 1.4 + Math.random() * 1.6,
+            amp: 1.5 + Math.random() * 1.8,
             nearMissed: false,
           });
         }
         return;
       }
 
-      if (cp >= 1 && roll < 0.62) {
+      if (cp >= 1 && roll < 0.67) {
         const orientation = Math.random() < 0.5 ? 'vertical' : 'horizontal';
-        const gapSize = Math.max(5.8, 7.6 - cp * 0.18);
+        const gapSize = Math.max(4.9, 7.6 - cp * 0.22);
         const gapCenter =
           orientation === 'vertical'
             ? (Math.random() * 2 - 1) * (this.boundX - gapSize * 0.65)
@@ -1566,10 +1680,35 @@
           z: spawnZ,
           nearMissed: false,
         });
+        // Combo: flanking mine slightly downrange at CP 2+
+        if (cp >= 2 && Math.random() < 0.52) {
+          const mx = orientation === 'vertical'
+            ? clamp(gapCenter + (Math.random() < 0.5 ? -1.4 : 1.4), -this.boundX + 1.5, this.boundX - 1.5)
+            : (Math.random() * 2 - 1) * (this.boundX - 2.0);
+          const my = orientation === 'vertical'
+            ? this.minY + 1.4 + Math.random() * (this.maxY - this.minY - 2.8)
+            : clamp(gapCenter, this.minY + 1.2, this.maxY - 1.2);
+          const r = 1.15;
+          const mMesh = createObstacleMesh('mine', { r }, mainHex, edgeHex);
+          mMesh.position.set(mx, my, spawnZ - 18);
+          this.scene.add(mMesh);
+          this.obstacles.push({
+            kind: 'mine',
+            mesh: mMesh,
+            x: mx,
+            baseY: my,
+            y: my,
+            z: spawnZ - 18,
+            r,
+            phase: Math.random() * Math.PI * 2,
+            amp: 1.0,
+            nearMissed: false,
+          });
+        }
         return;
       }
 
-      if (cp >= 3 && roll < 0.78) {
+      if (cp >= 3 && roll < 0.81) {
         const x = (Math.random() * 2 - 1) * (this.boundX - 2.2);
         const y = this.minY + 1.8 + Math.random() * (this.maxY - this.minY - 2.6);
         const mesh = createObstacleMesh('storm', {}, mainHex, edgeHex);
@@ -1589,7 +1728,7 @@
         return;
       }
 
-      if (cp >= 2 && roll < 0.9) {
+      if (cp >= 2 && roll < 0.91) {
         const x = (Math.random() * 2 - 1) * (this.boundX + 2);
         const y = this.maxY + 2 + Math.random() * 4;
         const r = 1.25 + Math.random() * 0.5;
@@ -1603,18 +1742,18 @@
           y,
           z: spawnZ,
           r,
-          vx: (Math.random() < 0.5 ? -1 : 1) * (2.5 + Math.random() * 2.5),
-          vy: -(3.2 + Math.random() * 2.4),
-          vz: this.speed * 1.22,
+          vx: (Math.random() < 0.5 ? -1 : 1) * (2.8 + Math.random() * 2.8),
+          vy: -(3.4 + Math.random() * 2.5),
+          vz: this.speed * 1.28,
           nearMissed: false,
         });
         return;
       }
 
-      const count = cp >= 2 ? 2 : 1;
+      const count = cp >= 4 ? 3 : cp >= 2 ? 2 : 1;
       for (let i = 0; i < count; i++) {
         const w = 2.6 + Math.random() * 1.8;
-        const fromTop = Math.random() < 0.25;
+        const fromTop = Math.random() < 0.28;
         const h = fromTop ? 5.5 + Math.random() * 4.5 : 8.5 + Math.random() * 6.5;
         const x = (Math.random() * 2 - 1) * (this.boundX - 1.2);
         const y = fromTop ? 14.2 - h / 2 : h / 2 - 0.8;
@@ -1720,6 +1859,13 @@
           if (ob.mesh.userData.bolt) {
             ob.mesh.userData.bolt.visible = Math.sin(ob.pulse) > 0.25;
           }
+        } else if (ob.kind === 'sweeper') {
+          ob.z += this.speed * dt;
+          ob.x = clamp(ob.baseX + Math.sin(this.time * ob.sweepSpeed + ob.phase) * ob.sweepAmp, -this.boundX + 1.5, this.boundX - 1.5);
+          ob.mesh.position.set(ob.x, ob.y, ob.z);
+          if (ob.mesh.userData.ring) {
+            ob.mesh.userData.ring.rotation.z += dt * 4.2;
+          }
         } else {
           ob.z += this.speed * dt;
           ob.mesh.position.z = ob.z;
@@ -1758,7 +1904,7 @@
       if (ob.kind === 'mine' || ob.kind === 'meteor' || ob.kind === 'missile') {
         return Math.hypot(px - ob.x, py - ob.y) - ob.r;
       }
-      if (ob.kind === 'pillar' || ob.kind === 'storm') {
+      if (ob.kind === 'pillar' || ob.kind === 'storm' || ob.kind === 'sweeper') {
         const cx = clamp(px, ob.x - ob.w / 2, ob.x + ob.w / 2);
         const cy = clamp(py, ob.y - ob.h / 2, ob.y + ob.h / 2);
         return Math.hypot(px - cx, py - cy);
@@ -1779,7 +1925,7 @@
       const mults = this.getUpgradeMultipliers();
       const bonusScore = Math.round(50 * this.multiplier);
       this.score += bonusScore;
-      this.jet.boost = Math.min(100, this.jet.boost + 14);
+      this.jet.boost = Math.min(100, this.jet.boost + 14 * (mults.nearMissBoost || 1));
       this.awardXp(Math.round(14 * mults.xpMult), false);
       this.trackMission('nearMiss', 1);
       window.soundEngine.nearMiss();
@@ -1977,6 +2123,14 @@
       if (finalScore > this.save.data.bestScore) this.save.data.bestScore = finalScore;
       this.save.save();
 
+      if (window.JetCloud && typeof window.JetCloud.submitScore === 'function') {
+        window.JetCloud.submitScore(this.save.data, {
+          score: finalScore,
+          distance: finalDist,
+          checkpoints: this.checkpoints,
+        }).catch(() => { /* ignore offline leaderboard errors */ });
+      }
+
       this.cb.onGameOver?.({
         distance: finalDist,
         score: finalScore,
@@ -2058,7 +2212,8 @@
       this.starMat.opacity = lerp(a.stars, b.stars, t);
       this.auroraMat.opacity = lerp(a.aurora ? 0.34 : 0, b.aurora ? 0.34 : 0, t);
       this.cloudMat.opacity = lerp(a.stars > 0.7 ? 0.25 : 0.72, b.stars > 0.7 ? 0.25 : 0.72, t);
-      this.weatherMat.opacity = b.weather === 'rain' ? 0.55 : b.weather === 'snow' ? 0.75 : b.weather === 'dust' || b.weather === 'space' ? 0.48 : 0;
+      lerpColorInto(this.weatherMat.color, a.weatherColor || '#ffffff', b.weatherColor || '#ffffff', t);
+      this.weatherMat.opacity = b.weather === 'rain' ? 0.58 : b.weather === 'snow' ? 0.78 : b.weather === 'dust' || b.weather === 'space' ? 0.55 : 0;
 
       if (forceSky || this.time - this.lastSkyUpdate > 0.1) {
         this.lastSkyUpdate = this.time;
@@ -2100,6 +2255,7 @@
         boost: this.jet.boost,
         boostActive: this.jet.boostTimer > 0,
         magnetTimer: this.jet.magnetTimer,
+        windX: Number(this.windX.toFixed(2)),
         ammo: this.jet.ammo,
         ammoMax: this.jet.ammoMax,
         reloading: this.jet.reloading,

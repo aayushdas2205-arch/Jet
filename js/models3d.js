@@ -93,10 +93,32 @@
         emissiveIntensity: 0.35,
       }),
 
+      // Sweeper moving drone hazard
+      sweeperRingGeo: new THREE.TorusGeometry(1.42, 0.14, 8, 20).rotateX(Math.PI / 2),
+      sweeperBarGeo: new THREE.BoxGeometry(3.4, 0.38, 0.55),
+
+      // Landmark corridor arch (non-colliding spatial thrill)
+      archGeo: new THREE.TorusGeometry(13.6, 0.24, 6, 32, Math.PI),
+
       // Cached biome material pairs (keyed by `${mainHex}_${edgeHex}`)
       biomeMats: new Map(),
+      archMats: new Map(),
     };
     return shared;
+  }
+
+  function getArchMat(colorHex) {
+    const s = getShared();
+    let mat = s.archMats.get(colorHex);
+    if (!mat) {
+      mat = new THREE.MeshBasicMaterial({
+        color: colorHex,
+        transparent: true,
+        opacity: 0.58,
+      });
+      s.archMats.set(colorHex, mat);
+    }
+    return mat;
   }
 
   function getBiomeObsMats(mainHex, edgeHex) {
@@ -203,17 +225,18 @@
     });
 
     const isNeedle = jet.shape === 'needle';
-    const isApex = jet.shape === 'apex';
-    const bodyLen = isNeedle ? 3.5 : isApex ? 3.1 : 2.75;
+    const isApex = jet.shape === 'apex' || jet.shape === 'zenith';
+    const isTri = jet.shape === 'valkyrie' || jet.shape === 'zenith';
+    const bodyLen = isNeedle ? 3.5 : isApex ? 3.25 : jet.shape === 'phantom' ? 2.6 : 2.75;
 
     const fuseGeom = new THREE.CylinderGeometry(0.28, 0.38, bodyLen, 12);
     fuseGeom.rotateX(Math.PI / 2);
     group.add(new THREE.Mesh(fuseGeom, bodyMat));
 
-    const noseGeom = new THREE.ConeGeometry(0.28, isNeedle ? 1.65 : 1.15, 12);
+    const noseGeom = new THREE.ConeGeometry(0.28, isNeedle ? 1.65 : jet.shape === 'interceptor' ? 1.42 : 1.15, 12);
     noseGeom.rotateX(-Math.PI / 2);
     const nose = new THREE.Mesh(noseGeom, bodyMat);
-    nose.position.z = -(bodyLen / 2 + (isNeedle ? 0.82 : 0.56));
+    nose.position.z = -(bodyLen / 2 + (isNeedle ? 0.82 : jet.shape === 'interceptor' ? 0.7 : 0.56));
     group.add(nose);
 
     const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.08, bodyLen * 0.92), trimMat);
@@ -237,40 +260,74 @@
       leftWingPts = [[0.24, 0.55], [2.15, -0.55], [1.85, -1.2], [0.24, -1.05]];
     } else if (jet.shape === 'apex') {
       leftWingPts = [[0.26, 0.9], [2.45, -0.5], [2.25, -1.2], [0.26, -1.15]];
+    } else if (jet.shape === 'interceptor') {
+      leftWingPts = [[0.24, 0.85], [1.35, -0.1], [2.28, -0.95], [1.95, -1.25], [0.24, -0.95]];
+    } else if (jet.shape === 'phantom') {
+      // Faceted flying-wing bat silhouette
+      leftWingPts = [[0.22, 0.78], [2.55, -0.42], [2.18, -1.12], [1.35, -0.62], [0.72, -1.08], [0.22, -0.95]];
+    } else if (jet.shape === 'valkyrie') {
+      // Heavy armored swept wing with thick outer chord
+      leftWingPts = [[0.28, 0.95], [2.48, -0.15], [2.38, -1.08], [0.28, -1.25]];
+    } else if (jet.shape === 'starfire') {
+      // Twin-boom hyper-fighter wing
+      leftWingPts = [[0.24, 0.65], [1.65, 0.05], [2.35, -0.85], [1.88, -1.18], [0.24, -0.85]];
+    } else if (jet.shape === 'zenith') {
+      // Double-swept apex flagship wing
+      leftWingPts = [[0.28, 1.08], [1.25, 0.25], [2.62, -0.62], [2.32, -1.32], [1.18, -0.85], [0.28, -1.22]];
     } else if (jet.shape === 'swept') {
       leftWingPts = [[0.24, 0.35], [2.1, -0.7], [1.88, -1.12], [0.24, -0.68]];
     } else {
       leftWingPts = [[0.24, 0.45], [1.95, -0.35], [1.8, -0.85], [0.24, -0.65]];
     }
 
-    const wingGeoR = makeWingGeometry(leftWingPts, 0.11);
-    const wingGeoL = makeWingGeometry(leftWingPts.map(([x, y]) => [-x, y]).reverse(), 0.11);
+    const wingGeoR = makeWingGeometry(leftWingPts, jet.shape === 'valkyrie' ? 0.16 : 0.11);
+    const wingGeoL = makeWingGeometry(leftWingPts.map(([x, y]) => [-x, y]).reverse(), jet.shape === 'valkyrie' ? 0.16 : 0.11);
     group.add(new THREE.Mesh(wingGeoR, accentMat), new THREE.Mesh(wingGeoL, accentMat));
 
-    const tipZ = jet.shape === 'forward' ? -0.8 : jet.shape === 'delta' ? 1.15 : jet.shape === 'needle' ? 1.38 : 0.72;
-    const tipX = jet.shape === 'apex' ? 2.38 : jet.shape === 'needle' ? 1.78 : jet.shape === 'delta' ? 2.18 : 1.96;
-    const tipGeom = new THREE.BoxGeometry(0.12, 0.08, 0.42);
+    // Twin outer booms / pods for Starfire & Valkyrie
+    if (jet.shape === 'starfire' || jet.shape === 'valkyrie') {
+      const podGeo = new THREE.CylinderGeometry(0.14, 0.18, 2.05, 8);
+      podGeo.rotateX(Math.PI / 2);
+      [-1.08, 1.08].forEach((px) => {
+        const pod = new THREE.Mesh(podGeo, bodyMat);
+        pod.position.set(px, -0.05, 0.25);
+        group.add(pod);
+      });
+    }
+
+    const tipZ = jet.shape === 'forward' ? -0.8 : jet.shape === 'delta' ? 1.15 : jet.shape === 'needle' ? 1.38 : jet.shape === 'zenith' ? 0.98 : 0.72;
+    const tipX = jet.shape === 'zenith' ? 2.52 : jet.shape === 'phantom' ? 2.46 : jet.shape === 'valkyrie' ? 2.44 : jet.shape === 'apex' ? 2.38 : jet.shape === 'needle' ? 1.78 : jet.shape === 'delta' ? 2.18 : 1.96;
+    const tipGeom = new THREE.BoxGeometry(0.14, 0.09, jet.shape === 'zenith' ? 0.78 : 0.42);
     [-1, 1].forEach((side) => {
       const tip = new THREE.Mesh(tipGeom, trimMat);
       tip.position.set(side * tipX, 0.02, tipZ);
       group.add(tip);
     });
 
-    if (jet.shape === 'apex' || jet.shape === 'needle') {
-      const cPts = [[0.2, 0.32], [0.85, -0.15], [0.75, -0.32], [0.2, -0.2]];
+    if (jet.shape === 'apex' || jet.shape === 'needle' || jet.shape === 'interceptor' || jet.shape === 'starfire' || jet.shape === 'zenith') {
+      const cPts = [[0.2, 0.34], [0.92, -0.15], [0.8, -0.34], [0.2, -0.2]];
       const cR = new THREE.Mesh(makeWingGeometry(cPts, 0.06), trimMat);
-      cR.position.z = -1.25;
+      cR.position.z = jet.shape === 'zenith' ? -1.4 : -1.25;
       const cL = new THREE.Mesh(makeWingGeometry(cPts.map(([x, y]) => [-x, y]).reverse(), 0.06), trimMat);
-      cL.position.z = -1.25;
+      cL.position.z = cR.position.z;
       group.add(cR, cL);
     }
 
-    const stPts = [[0.18, 0.15], [0.95, -0.45], [0.82, -0.68], [0.18, -0.5]];
-    const tailR = new THREE.Mesh(makeWingGeometry(stPts, 0.08), accentMat);
-    tailR.position.z = bodyLen / 2 - 0.3;
-    const tailL = new THREE.Mesh(makeWingGeometry(stPts.map(([x, y]) => [-x, y]).reverse(), 0.08), accentMat);
-    tailL.position.z = bodyLen / 2 - 0.3;
-    group.add(tailR, tailL);
+    // Zenith dorsal spine crest
+    if (jet.shape === 'zenith') {
+      const crest = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.24, 1.9), trimMat);
+      crest.position.set(0, 0.36, 0.32);
+      group.add(crest);
+    }
+
+    if (jet.shape !== 'phantom') {
+      const stPts = [[0.18, 0.15], [0.95, -0.45], [0.82, -0.68], [0.18, -0.5]];
+      const tailR = new THREE.Mesh(makeWingGeometry(stPts, 0.08), accentMat);
+      tailR.position.z = bodyLen / 2 - 0.3;
+      const tailL = new THREE.Mesh(makeWingGeometry(stPts.map(([x, y]) => [-x, y]).reverse(), 0.08), accentMat);
+      tailL.position.z = bodyLen / 2 - 0.3;
+      group.add(tailR, tailL);
+    }
 
     const finShape = new THREE.Shape();
     finShape.moveTo(0, 0);
@@ -282,11 +339,11 @@
     finGeom.rotateY(-Math.PI / 2);
     finGeom.translate(0.035, 0, -0.3);
 
-    if (jet.shape === 'twin' || jet.shape === 'apex') {
+    if (jet.shape === 'twin' || jet.shape === 'apex' || jet.shape === 'phantom' || jet.shape === 'starfire' || jet.shape === 'zenith') {
       [-1, 1].forEach((side) => {
         const fin = new THREE.Mesh(finGeom, accentMat);
-        fin.position.set(side * 0.42, 0.16, bodyLen / 2 - 0.25);
-        fin.rotation.z = side * -0.26;
+        fin.position.set(side * (jet.shape === 'starfire' ? 1.05 : 0.44), 0.16, bodyLen / 2 - 0.25);
+        fin.rotation.z = side * (jet.shape === 'phantom' ? -0.58 : -0.28);
         group.add(fin);
       });
     } else {
@@ -297,7 +354,11 @@
 
     const flames = [];
     const baseFlameColor = hexInt(jet.flame);
-    const nozzleOffsets = jet.shape === 'twin' || jet.shape === 'apex' ? [-0.28, 0.28] : [0];
+    const nozzleOffsets = isTri
+      ? [-0.52, 0, 0.52]
+      : (jet.shape === 'twin' || jet.shape === 'apex' || jet.shape === 'phantom' || jet.shape === 'starfire')
+        ? [-0.28, 0.28]
+        : [0];
     const nozzleZ = bodyLen / 2 + 0.06;
 
     nozzleOffsets.forEach((nx) => {
@@ -543,6 +604,16 @@
       glow.position.z = -r * 2.1;
       group.add(rock, glow);
       group.userData.rock = rock;
+    } else if (kind === 'sweeper') {
+      const core = markShared(new THREE.Mesh(s.mineCoreGeo, mainMat));
+      core.scale.setScalar(1.0);
+      const ring = markShared(new THREE.Mesh(s.sweeperRingGeo, edgeMat));
+      const bar = markShared(new THREE.Mesh(s.sweeperBarGeo, edgeMat));
+      const eye = markShared(new THREE.Mesh(s.mineEyeGeo, s.mineEyeMat));
+      eye.scale.setScalar(0.95);
+      eye.position.z = 0.78;
+      group.add(core, ring, bar, eye);
+      group.userData.ring = ring;
     }
 
     return group;
@@ -598,12 +669,35 @@
     return group;
   }
 
+  /**
+   * Build a lightweight non-colliding corridor landmark arch for dramatic speed sensation.
+   */
+  function createCorridorArch(colorHex) {
+    const s = getShared();
+    const mat = getArchMat(colorHex);
+    const group = new THREE.Group();
+    const arch = markShared(new THREE.Mesh(s.archGeo, mat));
+    arch.position.y = 0.2;
+    group.add(arch);
+
+    [-13.6, 13.6].forEach((px) => {
+      const col = markShared(new THREE.Mesh(s.unitBoxGeo, mat));
+      col.scale.set(0.42, 3.8, 0.42);
+      col.position.set(px, 1.4, 0);
+      group.add(col);
+    });
+    group.userData.arch = arch;
+    group.userData.colorHex = colorHex;
+    return group;
+  }
+
   window.JET_3D = {
     createJetMesh,
     updateSkyCanvas,
     createObstacleMesh,
     createCollectibleMesh,
     createCheckpointPortal,
+    createCorridorArch,
     disposeObject,
   };
 })();

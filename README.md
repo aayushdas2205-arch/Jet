@@ -4,15 +4,17 @@ An endless 3D chase-camera jet game built with **Three.js (WebGL)**, Vanilla CSS
 
 ## Features
 
-- **Full 3D Chase View:** Fly forward through a 3D sky corridor with banking roll/pitch physics, a dynamic FOV-punching chase camera, wingtip contrails, soft altitude shadow, glowing terrain rails, and atmospheric horizon fog.
-- **Diverse 3D Obstacles:** Dodge towering sky pillars, rotating spiked mines, horizontal/vertical laser gates, telegraphed missile lanes, thunderhead storm clouds, and tumbling flaming meteors — with near-miss bonuses for score, XP, and boost charge.
-- **Dynamic 3D Environments:** Every checkpoint smoothly transitions the sky dome, sun/moon glow, scrolling terrain, flanking peaks, aurora ribbon, starfield, and weather across **8 distinct biomes** (*Azure Dawn, Sunset Canyon, Horizon Dusk, Arctic Drift, Storm Front, Emerald Isles, Solar Orbit, Midnight Ridge*) and loops endlessly into higher cycles (`II`, `III`, ...).
+- **Full 3D Chase View:** Fly forward through a 3D sky corridor with banking roll/pitch physics, dynamic FOV-punching chase camera, wingtip contrails, periodic 3D landmark arches, soft altitude shadow, glowing terrain rails, and atmospheric horizon fog.
+- **Challenging 3D Obstacles & Mechanics:** Dodge towering sky pillars (triple stacks at higher checkpoints), rotating spiked mines, sweeping horizontal drone hazards, tighter horizontal/vertical laser gates with combo flanking mines, telegraphed missile lanes (twin missiles at CP 5+), thunderhead storm clouds, tumbling flaming meteors, and pulsing crosswind gusts — with near-miss bonuses for score, XP, and boost charge.
+- **12 Dynamic 3D Environments:** Every checkpoint smoothly transitions the sky dome, sun/moon glow, scrolling terrain, flanking peaks, aurora ribbon, starfield, wind-slanted weather, and corridor arches across **12 distinct biomes** (*Azure Dawn, Sunset Canyon, Horizon Dusk, Arctic Drift, Storm Front, Emerald Isles, Volcanic Caldera, Sakura Skyline, Solar Orbit, Sandstorm Dune, Midnight Ridge, Deep Stratosphere*) and loops endlessly into higher cycles (`II`, `III`, ...).
 - **Endless Checkpoint Rewards:** Fly through the massive golden 3D checkpoint portal to pick 1 of 3 scaling rewards — Credit Cache, XP Surge, Aegis Shield, Score Overdrive Multiplier, Super Magnet, Full Afterburner Burst, or Hull Repair.
-- **7 Unlockable 3D Jet Models:** Each jet features a custom 3D silhouette, metallic livery, animated thruster cone(s), live rotating **3D Hangar preview**, stats, and passive perk (*Sparrow Mk.I, Kestrel X, Viper Delta, Tempest Twin, Glacier Concorde, Solaris Wing, Phoenix Apex*).
-- **Endless Upgrades:** Keep spending rewards forever on *Thruster Tuning, Magnet Coil, Flight Recorder (XP),* and *Bounty Scanner (Credits)*.
-- **Pilot Level & XP System:** Earn XP from flight distance, coins, XP crystals, near-misses, checkpoints, and missions to climb from *Cadet* to *Hyperion* and endless *Apex* prestige ranks.
+- **12 Unlockable 3D Jet Models:** Each jet features a custom 3D silhouette (including twin- and triple-nozzle frames), metallic livery, animated thruster cone(s), live rotating **3D Hangar preview**, stats, and passive perks (*Sparrow Mk.I, Kestrel X, Falcon Interceptor, Viper Delta, Tempest Twin, Phantom Ghost, Glacier Concorde, Valkyrie Tri, Solaris Wing, Starfire X, Phoenix Apex, Zenith Nova*).
+- **8 Unlockable Tactical Perks:** Unlock permanent perks and equip up to **3 active slots** (*Extended Mag, Quick Loader, Gyro Stabilizer, Reinforced Hull, Aero Dodge, Aegis Core, Gold Rush, Plasma Overcharge*).
+- **5 Endless Upgrades:** Keep spending rewards forever on *Thruster Tuning, Magnet Coil, Flight Recorder (XP), Bounty Scanner (Credits),* and *Plasma Capacitor (Cannon Reload & Kill Bonus)*.
+- **Global & Weekly Leaderboards:** Compete all-time or in the resetting **Weekly Cup** (resets Monday 00:00 UTC) with custom pilot callsigns and weekly credit/XP tier rewards (`#1` +2,500 cr / +1,200 XP down to `#11–50`).
+- **Pilot Level & XP System:** Earn XP from flight distance, coins, XP crystals, near-misses, checkpoints, hazard kills, weekly awards, and missions to climb from *Cadet* to *Hyperion* and endless *Apex* prestige ranks.
 - **Endless Missions:** 3 rotating flight contracts that pay out immediately and regenerate at higher tiers.
-- **Procedural Audio & Persistence:** Toggleable Web Audio sound effects and automatic `localStorage` saving.
+- **Procedural Audio & Cloud Persistence:** Toggleable Web Audio sound effects, automatic `localStorage` saving, Google Sign-In cloud sync, and offline `JET-...` Save Code transfer between browser and APK.
 
 ## Controls
 

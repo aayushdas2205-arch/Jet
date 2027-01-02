@@ -5,12 +5,17 @@
 (function () {
   const {
     JETS,
+    PERKS,
     UPGRADES,
+    WEEKLY_REWARD_TIERS,
     SaveManager,
     getRankTitle,
     xpForLevel,
     getUpgradeCost,
-    drawJet,
+    getWeeklyRewardForRank,
+    getWeekKey,
+    getPrevWeekKey,
+    getNextWeeklyResetMs,
   } = window.JET_DATA;
 
   const save = new SaveManager();
@@ -29,6 +34,8 @@
     hudBiomeName: $('hudBiomeName'),
     hudNextCp: $('hudNextCp'),
     hudCpFill: $('hudCpFill'),
+    hudWindPill: $('hudWindPill'),
+    hudWindText: $('hudWindText'),
     hudHearts: $('hudHearts'),
     hudCredits: $('hudCredits'),
     hudLevel: $('hudLevel'),
@@ -44,6 +51,7 @@
     tiltDot: $('tiltDot'),
     btnSoundHud: $('btnSoundHud'),
     btnSoundMenu: $('btnSoundMenu'),
+    btnRanksMenu: $('btnRanksMenu'),
     btnPause: $('btnPause'),
     toastStack: $('toastStack'),
 
@@ -81,8 +89,23 @@
     hangarCredits: $('hangarCredits'),
     btnHangarClose: $('btnHangarClose'),
     jetGrid: $('jetGrid'),
+    perkSlotsBadge: $('perkSlotsBadge'),
+    perkGrid: $('perkGrid'),
     upgradeGrid: $('upgradeGrid'),
     missionList: $('missionList'),
+
+    btnRankGlobal: $('btnRankGlobal'),
+    btnRankWeekly: $('btnRankWeekly'),
+    rankResetTimer: $('rankResetTimer'),
+    callsignInput: $('callsignInput'),
+    btnSaveCallsign: $('btnSaveCallsign'),
+    btnRefreshRanks: $('btnRefreshRanks'),
+    weeklyRewardsCard: $('weeklyRewardsCard'),
+    weeklyWeekLabel: $('weeklyWeekLabel'),
+    btnClaimWeekly: $('btnClaimWeekly'),
+    rewardTiersRow: $('rewardTiersRow'),
+    leaderboardStatus: $('leaderboardStatus'),
+    leaderboardList: $('leaderboardList'),
 
     pauseOverlay: $('pauseOverlay'),
     pauseDist: $('pauseDist'),
@@ -245,6 +268,17 @@
       lastHud.rPct = rPct;
       els.fireReloadFill.style.width = rPct;
     }
+
+    const absWind = Math.abs(snap.windX || 0);
+    const showWind = absWind > 0.4;
+    if (lastHud.showWind !== showWind) {
+      lastHud.showWind = showWind;
+      els.hudWindPill.classList.toggle('hidden', !showWind);
+    }
+    if (showWind) {
+      const dirText = snap.windX > 0 ? `GUST ${absWind.toFixed(1)} →` : `← GUST ${absWind.toFixed(1)}`;
+      setText('windText', els.hudWindText, dirText);
+    }
   }
 
   const game = new window.JetGame(els.canvas, save, {
@@ -357,12 +391,33 @@
     startPreviewLoop();
   }
 
+  let activeRankMode = 'global';
+  let resetTimerId = null;
+
+  function formatCountdown(ms) {
+    const totalSec = Math.max(0, Math.floor(ms / 1000));
+    const d = Math.floor(totalSec / 86400);
+    const h = Math.floor((totalSec % 86400) / 3600);
+    const m = Math.floor((totalSec % 3600) / 60);
+    return `${d}d ${String(h).padStart(2, '0')}h ${String(m).padStart(2, '0')}m`;
+  }
+
+  function updateResetTimer() {
+    if (!els.rankResetTimer) return;
+    const msLeft = getNextWeeklyResetMs() - Date.now();
+    els.rankResetTimer.textContent = `Resets in ${formatCountdown(msLeft)}`;
+  }
+
   function closeHangar() {
     window.soundEngine.click();
     els.hangarOverlay.classList.add('hidden');
     if (previewRaf) {
       cancelAnimationFrame(previewRaf);
       previewRaf = null;
+    }
+    if (resetTimerId) {
+      clearInterval(resetTimerId);
+      resetTimerId = null;
     }
     game.refreshJetModel?.();
     refreshMenu();
@@ -375,16 +430,32 @@
       btn.setAttribute('aria-selected', String(active));
     });
     $('tabJets').classList.toggle('active', tab === 'jets');
+    $('tabPerks').classList.toggle('active', tab === 'perks');
     $('tabUpgrades').classList.toggle('active', tab === 'upgrades');
     $('tabMissions').classList.toggle('active', tab === 'missions');
+    $('tabRanks').classList.toggle('active', tab === 'ranks');
     $('tabCloud').classList.toggle('active', tab === 'cloud');
+
+    if (tab === 'ranks') {
+      els.callsignInput.value = save.data.callsign || '';
+      updateResetTimer();
+      if (!resetTimerId) resetTimerId = setInterval(updateResetTimer, 30000);
+      loadLeaderboard(activeRankMode);
+    } else if (resetTimerId) {
+      clearInterval(resetTimerId);
+      resetTimerId = null;
+    }
   }
 
   function renderHangar() {
     els.hangarCredits.textContent = formatNum(save.data.credits);
     renderJetGrid();
+    renderPerkGrid();
     renderUpgradeGrid();
     renderMissionList();
+    if ($('tabRanks').classList.contains('active')) {
+      renderWeeklyTiers();
+    }
   }
 
   function renderJetGrid() {
@@ -522,6 +593,218 @@
     previewRaf = requestAnimationFrame(draw);
   }
 
+  function renderPerkGrid() {
+    if (!els.perkGrid) return;
+    els.perkGrid.innerHTML = '';
+    const unlocked = Array.isArray(save.data.unlockedPerks) ? save.data.unlockedPerks : [];
+    const equipped = Array.isArray(save.data.equippedPerks) ? save.data.equippedPerks : [];
+    els.perkSlotsBadge.textContent = `Equipped ${equipped.length} / 3`;
+
+    PERKS.forEach((p) => {
+      const isUnlocked = unlocked.includes(p.id);
+      const isEquipped = equipped.includes(p.id);
+      const meetsLevel = save.data.level >= p.unlockLevel;
+      const canBuy = !isUnlocked && meetsLevel && save.data.credits >= p.cost;
+
+      const card = document.createElement('div');
+      card.className = `perk-card ${isEquipped ? 'equipped' : ''}`;
+      card.innerHTML = `
+        <div class="perk-head">
+          <span class="perk-name">${p.name}</span>
+          <span class="reward-tag ${p.tagClass}">${p.tag}</span>
+        </div>
+        <div class="perk-desc">${p.desc}</div>
+      `;
+
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      if (isEquipped) {
+        btn.className = 'jet-action-btn equipped';
+        btn.textContent = 'Equipped · Tap to Unequip';
+      } else if (isUnlocked) {
+        btn.className = 'jet-action-btn equip';
+        btn.textContent = equipped.length >= 3 ? 'Slots Full (3/3)' : 'Equip Perk';
+        btn.disabled = equipped.length >= 3;
+      } else if (!meetsLevel) {
+        btn.className = 'jet-action-btn equip';
+        btn.textContent = `Requires LV ${p.unlockLevel} · ${formatNum(p.cost)} cr`;
+        btn.disabled = true;
+      } else {
+        btn.className = 'jet-action-btn buy';
+        btn.textContent = `Unlock · ${formatNum(p.cost)} cr`;
+        btn.disabled = !canBuy;
+      }
+
+      btn.addEventListener('click', () => {
+        if (isEquipped) {
+          save.data.equippedPerks = equipped.filter((id) => id !== p.id);
+          save.save();
+          window.soundEngine.click();
+          showToast(`${p.name} unequipped`, 'cyan');
+        } else if (isUnlocked) {
+          if (equipped.length >= 3) return;
+          save.data.equippedPerks = [...equipped, p.id];
+          save.save();
+          window.soundEngine.powerup();
+          showToast(`${p.name} equipped!`, 'emerald');
+        } else if (canBuy) {
+          save.data.credits -= p.cost;
+          save.data.unlockedPerks = [...unlocked, p.id];
+          if (equipped.length < 3) {
+            save.data.equippedPerks = [...equipped, p.id];
+          }
+          save.save();
+          window.soundEngine.unlockJet();
+          showToast(`Unlocked ${p.name}!`, 'gold');
+        }
+        renderHangar();
+        refreshMenu();
+      });
+
+      card.appendChild(btn);
+      els.perkGrid.appendChild(card);
+    });
+  }
+
+  function renderWeeklyTiers() {
+    if (!els.rewardTiersRow) return;
+    els.weeklyWeekLabel.textContent = getWeekKey();
+    els.rewardTiersRow.innerHTML = '';
+    WEEKLY_REWARD_TIERS.forEach((tier) => {
+      const chip = document.createElement('div');
+      chip.className = 'tier-chip';
+      const title = document.createElement('strong');
+      title.textContent = tier.label;
+      const rew = document.createElement('span');
+      rew.textContent = `+${formatNum(tier.credits)} cr · +${formatNum(tier.xp)} XP`;
+      chip.append(title, rew);
+      els.rewardTiersRow.appendChild(chip);
+    });
+
+    const prevWeek = getPrevWeekKey();
+    const claimed = Array.isArray(save.data.claimedWeeks) && save.data.claimedWeeks.includes(prevWeek);
+    if (claimed) {
+      els.btnClaimWeekly.textContent = `${prevWeek} Claimed`;
+      els.btnClaimWeekly.disabled = true;
+    } else {
+      els.btnClaimWeekly.textContent = `Claim ${prevWeek}`;
+      els.btnClaimWeekly.disabled = false;
+    }
+  }
+
+  function jetNameById(id) {
+    return (JETS.find((j) => j.id === id) || JETS[0]).name;
+  }
+
+  async function loadLeaderboard(mode = 'global') {
+    activeRankMode = mode === 'weekly' ? 'weekly' : 'global';
+    els.btnRankGlobal.classList.toggle('active', activeRankMode === 'global');
+    els.btnRankWeekly.classList.toggle('active', activeRankMode === 'weekly');
+    els.rankResetTimer.classList.toggle('hidden', activeRankMode !== 'weekly');
+    els.weeklyRewardsCard.classList.toggle('hidden', activeRankMode !== 'weekly');
+    if (activeRankMode === 'weekly') {
+      renderWeeklyTiers();
+      updateResetTimer();
+    }
+
+    els.leaderboardStatus.textContent = 'Loading rankings…';
+    els.leaderboardList.innerHTML = '';
+
+    if (!window.JetCloud || typeof window.JetCloud.fetchLeaderboard !== 'function') {
+      els.leaderboardStatus.textContent = 'Leaderboards are unavailable offline. Your personal bests still save locally.';
+      return;
+    }
+
+    try {
+      const fetchPromise = window.JetCloud.fetchLeaderboard(activeRankMode, null, 25);
+      const timeoutPromise = new Promise((_, reject) =>
+        setTimeout(() => reject(new Error('timeout')), 8000)
+      );
+      const res = await Promise.race([fetchPromise, timeoutPromise]);
+      const myUid = window.JetCloud.getStatus?.().user?.uid || null;
+      if (!res.entries.length) {
+        els.leaderboardStatus.textContent = activeRankMode === 'weekly'
+          ? `No flights recorded yet for ${res.weekKey}. Sign in under Cloud & Save and fly to claim #1!`
+          : 'No global flights posted yet. Sign in under Cloud & Save and fly to set the first record!';
+        return;
+      }
+      els.leaderboardStatus.textContent = activeRankMode === 'weekly'
+        ? `Top ${res.entries.length} pilots · ${res.weekKey} (resets Monday 00:00 UTC)`
+        : `Top ${res.entries.length} all-time pilots`;
+
+      res.entries.forEach((entry, idx) => {
+        const rank = idx + 1;
+        const row = document.createElement('div');
+        row.className = `lb-row ${myUid && entry.uid === myUid ? 'is-me' : ''}`;
+
+        const badge = document.createElement('div');
+        badge.className = `lb-rank ${rank <= 3 ? `rank-${rank}` : ''}`;
+        badge.textContent = `#${rank}`;
+
+        const main = document.createElement('div');
+        main.className = 'lb-main';
+        const nameEl = document.createElement('div');
+        nameEl.className = 'lb-name';
+        nameEl.textContent = entry.pilotName || 'Pilot';
+        const metaEl = document.createElement('div');
+        metaEl.className = 'lb-meta mono';
+        metaEl.textContent = `LV ${entry.level} · ${jetNameById(entry.jetId)} · ${formatNum(entry.bestDistance)}m · CP ${entry.bestCheckpoints}`;
+        main.append(nameEl, metaEl);
+
+        const scoreEl = document.createElement('div');
+        scoreEl.className = 'lb-score';
+        scoreEl.textContent = formatNum(entry.bestScore);
+
+        row.append(badge, main, scoreEl);
+        els.leaderboardList.appendChild(row);
+      });
+    } catch (err) {
+      const msg = String(err?.message || '');
+      if (msg.includes('permission') || msg.includes('PERMISSION_DENIED')) {
+        els.leaderboardStatus.textContent = 'Leaderboard database rules are pending deployment. Reconnect Google Cloud to publish live rankings.';
+      } else {
+        els.leaderboardStatus.textContent = 'Could not load rankings right now — check your connection.';
+      }
+    }
+  }
+
+  async function claimLastWeekReward() {
+    const prevWeek = getPrevWeekKey();
+    if (!Array.isArray(save.data.claimedWeeks)) save.data.claimedWeeks = [];
+    if (save.data.claimedWeeks.includes(prevWeek)) {
+      showToast(`${prevWeek} reward already claimed`, 'cyan');
+      return;
+    }
+    if (!window.JetCloud?.getStatus?.().user) {
+      showToast('Sign in under Cloud & Save to claim weekly rewards', 'gold');
+      return;
+    }
+    els.btnClaimWeekly.disabled = true;
+    els.btnClaimWeekly.textContent = 'Checking…';
+    try {
+      const { rank } = await window.JetCloud.fetchMyWeeklyRank(prevWeek);
+      const tier = getWeeklyRewardForRank(rank);
+      if (!tier) {
+        showToast(`No top-50 placement found for ${prevWeek}`, 'gold');
+        renderWeeklyTiers();
+        return;
+      }
+      save.data.credits += tier.credits;
+      save.data.claimedWeeks.push(prevWeek);
+      const xpRes = save.addXp(tier.xp);
+      window.soundEngine.levelUp();
+      showToast(
+        `${prevWeek} Rank #${rank}! +${formatNum(tier.credits)} cr · +${formatNum(tier.xp)} XP${xpRes.levelsGained ? ` (LV ${xpRes.level})` : ''}`,
+        'emerald'
+      );
+      renderHangar();
+      refreshMenu();
+    } catch {
+      showToast('Could not verify last week rank — try again later', 'gold');
+      renderWeeklyTiers();
+    }
+  }
+
   function renderUpgradeGrid() {
     els.upgradeGrid.innerHTML = '';
     UPGRADES.forEach((u) => {
@@ -620,10 +903,46 @@
   els.btnPlay.addEventListener('click', () => game.startRun());
   els.btnHangar.addEventListener('click', () => openHangar('jets'));
   els.btnMissionsOpen.addEventListener('click', () => openHangar('missions'));
+  els.btnRanksMenu.addEventListener('click', () => openHangar('ranks'));
   els.btnHangarClose.addEventListener('click', closeHangar);
   els.btnSoundHud.addEventListener('click', toggleMute);
   els.btnSoundMenu.addEventListener('click', toggleMute);
   els.btnPause.addEventListener('click', () => game.togglePause());
+
+  els.btnRankGlobal.addEventListener('click', () => {
+    window.soundEngine.click();
+    loadLeaderboard('global');
+  });
+  els.btnRankWeekly.addEventListener('click', () => {
+    window.soundEngine.click();
+    loadLeaderboard('weekly');
+  });
+  els.btnRefreshRanks.addEventListener('click', () => {
+    window.soundEngine.click();
+    loadLeaderboard(activeRankMode);
+  });
+  els.btnClaimWeekly.addEventListener('click', () => {
+    window.soundEngine.click();
+    claimLastWeekReward();
+  });
+  els.btnSaveCallsign.addEventListener('click', async () => {
+    window.soundEngine.click();
+    const clean = (els.callsignInput.value || '')
+      .replace(/[^A-Za-z0-9 _-]/g, '')
+      .replace(/^[^A-Za-z0-9]+/, '')
+      .trim()
+      .slice(0, 18);
+    els.callsignInput.value = clean;
+    save.data.callsign = clean;
+    save.save();
+    if (window.JetCloud?.getStatus?.().user) {
+      await window.JetCloud.submitScore(save.data, null).catch(() => {});
+      loadLeaderboard(activeRankMode);
+      showToast(clean ? `Callsign set: ${clean}` : 'Callsign reset to Google name', 'emerald');
+    } else {
+      showToast(clean ? `Callsign saved locally: ${clean}` : 'Callsign cleared', 'cyan');
+    }
+  });
 
   // Zero-delay multi-touch FIRE thumb trigger + tap ammo pips to reload early
   els.btnFireTouch.addEventListener('touchstart', (e) => {
@@ -708,7 +1027,7 @@
         otaBanner.classList.remove('hidden');
       }
     } catch {
-      otaVersionLabel.textContent = 'v1.1';
+      otaVersionLabel.textContent = 'v1.4';
     }
 
     btnOtaCheck.addEventListener('click', () => {
@@ -772,13 +1091,27 @@
     }
 
     function applyMerged(merged, label) {
+      const allowedJets = new Set(JETS.map((j) => j.id));
+      const allowedPerks = new Set(PERKS.map((p) => p.id));
+      const unlockedPerks = Array.isArray(merged.unlockedPerks)
+        ? [...new Set(merged.unlockedPerks.filter((id) => allowedPerks.has(id)))]
+        : (save.data.unlockedPerks || []);
+      const equippedPerks = Array.isArray(merged.equippedPerks)
+        ? [...new Set(merged.equippedPerks.filter((id) => unlockedPerks.includes(id)))].slice(0, 3)
+        : (save.data.equippedPerks || []);
       save.data = {
         ...save.data,
         ...merged,
-        upgrades: { ...save.data.upgrades, ...(merged.upgrades || {}) },
+        callsign: typeof merged.callsign === 'string' ? merged.callsign.slice(0, 18) : (save.data.callsign || ''),
+        upgrades: { cannon: 0, ...save.data.upgrades, ...(merged.upgrades || {}) },
         unlockedJets: Array.isArray(merged.unlockedJets) && merged.unlockedJets.length
-          ? [...new Set(['sparrow', ...merged.unlockedJets])]
+          ? [...new Set(['sparrow', ...merged.unlockedJets.filter((id) => allowedJets.has(id))])]
           : save.data.unlockedJets,
+        unlockedPerks,
+        equippedPerks,
+        claimedWeeks: Array.isArray(merged.claimedWeeks)
+          ? [...new Set(merged.claimedWeeks.filter((w) => typeof w === 'string' && /^\d{4}-W\d{2}$/.test(w)))].slice(-52)
+          : (save.data.claimedWeeks || []),
       };
       save.save();
       game.refreshJetModel?.();
@@ -796,7 +1129,8 @@
       const buildCode = () => {
         if (window.JetCloud?.exportSaveCode) return window.JetCloud.exportSaveCode(save.data);
         const clean = {
-          v: 1,
+          v: 2,
+          callsign: save.data.callsign || '',
           credits: Math.round(save.data.credits || 0),
           level: Math.round(save.data.level || 1),
           xp: Math.round(save.data.xp || 0),
@@ -806,7 +1140,10 @@
           totalFlights: Math.round(save.data.totalFlights || 0),
           unlockedJets: save.data.unlockedJets || ['sparrow'],
           equippedJet: save.data.equippedJet || 'sparrow',
-          upgrades: save.data.upgrades || { engine: 0, magnet: 0, xpSensor: 0, bounty: 0 },
+          unlockedPerks: save.data.unlockedPerks || [],
+          equippedPerks: save.data.equippedPerks || [],
+          claimedWeeks: (save.data.claimedWeeks || []).slice(-52),
+          upgrades: save.data.upgrades || { engine: 0, magnet: 0, xpSensor: 0, bounty: 0, cannon: 0 },
           controlMode: save.data.controlMode || 'touch',
           controlSensitivity: save.data.controlSensitivity || 1.0,
         };
@@ -844,8 +1181,13 @@
           const padded = b64 + '='.repeat((4 - (b64.length % 4)) % 4);
           const decoded = JSON.parse(decodeURIComponent(escape(atob(padded))));
           const jets = [...new Set(['sparrow', ...(save.data.unlockedJets || []), ...(decoded.unlockedJets || [])])];
+          const perks = [...new Set([...(save.data.unlockedPerks || []), ...(decoded.unlockedPerks || [])])];
+          const eqPerks = (save.data.equippedPerks?.length ? save.data.equippedPerks : (decoded.equippedPerks || []))
+            .filter((id) => perks.includes(id)).slice(0, 3);
+          const weeks = [...new Set([...(save.data.claimedWeeks || []), ...(decoded.claimedWeeks || [])])].slice(-52);
           merged = {
             ...save.data,
+            callsign: save.data.callsign || decoded.callsign || '',
             credits: Math.max(save.data.credits || 0, decoded.credits || 0),
             level: Math.max(save.data.level || 1, decoded.level || 1),
             xp: (decoded.level || 1) > (save.data.level || 1)
@@ -858,11 +1200,15 @@
             totalCheckpoints: Math.max(save.data.totalCheckpoints || 0, decoded.totalCheckpoints || 0),
             totalFlights: Math.max(save.data.totalFlights || 0, decoded.totalFlights || 0),
             unlockedJets: jets,
+            unlockedPerks: perks,
+            equippedPerks: eqPerks,
+            claimedWeeks: weeks,
             upgrades: {
               engine: Math.max(save.data.upgrades.engine || 0, decoded.upgrades?.engine || 0),
               magnet: Math.max(save.data.upgrades.magnet || 0, decoded.upgrades?.magnet || 0),
               xpSensor: Math.max(save.data.upgrades.xpSensor || 0, decoded.upgrades?.xpSensor || 0),
               bounty: Math.max(save.data.upgrades.bounty || 0, decoded.upgrades?.bounty || 0),
+              cannon: Math.max(save.data.upgrades.cannon || 0, decoded.upgrades?.cannon || 0),
             },
           };
         }
@@ -878,6 +1224,9 @@
         const res = await window.JetCloud.pullAndMerge(save.data);
         if (res.synced) {
           applyMerged(res.merged, res.hadRemote ? 'Cloud save synced!' : 'Cloud backup created!');
+          if ($('tabRanks').classList.contains('active')) {
+            loadLeaderboard(activeRankMode);
+          }
         }
       } catch (err) {
         if (!silent) showToast('Cloud sync failed — check connection', 'gold');

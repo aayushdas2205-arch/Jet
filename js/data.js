@@ -5,8 +5,8 @@
 (function () {
   const STORAGE_KEY = 'jet_endless_save_v1';
 
-  // 8 handcrafted biomes that transition smoothly at every checkpoint.
-  // After Biome 8, the cycle increments (II, III, ...) with fresh atmospheric tinting.
+  // 12 handcrafted biomes that transition smoothly at every checkpoint.
+  // After Biome 12, the cycle increments (II, III, ...) with fresh atmospheric tinting.
   const BIOMES = [
     {
       id: 'azure',
@@ -27,6 +27,9 @@
       obstacleEdge: '#38bdf8',
       obstacleGlow: 'rgba(56, 189, 248, 0.45)',
       weather: 'clear',
+      weatherColor: '#ffffff',
+      windStrength: 0,
+      archColor: '#38bdf8',
       stars: 0,
       aurora: false,
     },
@@ -49,6 +52,9 @@
       obstacleEdge: '#fb923c',
       obstacleGlow: 'rgba(251, 146, 60, 0.48)',
       weather: 'dust',
+      weatherColor: '#fed7aa',
+      windStrength: 0.35,
+      archColor: '#fb923c',
       stars: 0.08,
       aurora: false,
     },
@@ -71,6 +77,9 @@
       obstacleEdge: '#4cd4e8',
       obstacleGlow: 'rgba(76, 212, 232, 0.5)',
       weather: 'city',
+      weatherColor: '#7dd3fc',
+      windStrength: 0.2,
+      archColor: '#4cd4e8',
       stars: 0.45,
       aurora: false,
     },
@@ -93,6 +102,9 @@
       obstacleEdge: '#7dd3fc',
       obstacleGlow: 'rgba(125, 211, 252, 0.5)',
       weather: 'snow',
+      weatherColor: '#f0f9ff',
+      windStrength: 0.45,
+      archColor: '#7dd3fc',
       stars: 0.25,
       aurora: true,
     },
@@ -115,6 +127,9 @@
       obstacleEdge: '#f87171',
       obstacleGlow: 'rgba(248, 113, 113, 0.55)',
       weather: 'rain',
+      weatherColor: '#cbd5e1',
+      windStrength: 0.85,
+      archColor: '#f87171',
       stars: 0.1,
       aurora: false,
     },
@@ -137,7 +152,60 @@
       obstacleEdge: '#34d399',
       obstacleGlow: 'rgba(52, 211, 153, 0.48)',
       weather: 'mist',
+      weatherColor: '#a7f3d0',
+      windStrength: 0.25,
+      archColor: '#34d399',
       stars: 0,
+      aurora: false,
+    },
+    {
+      id: 'volcanic',
+      name: 'Volcanic Caldera',
+      skyTop: '#2c0b0e',
+      skyMid: '#991b1b',
+      skyBottom: '#fb923c',
+      sunColor: '#fde047',
+      sunGlow: 'rgba(249, 115, 22, 0.56)',
+      sunX: 0.52,
+      sunY: 0.44,
+      sunR: 74,
+      cloudColor: 'rgba(69, 26, 3, 0.65)',
+      farMountain: '#450a0a',
+      midMountain: '#290d0e',
+      nearRidge: '#1c0a0a',
+      obstacleMain: '#271412',
+      obstacleEdge: '#f97316',
+      obstacleGlow: 'rgba(249, 115, 22, 0.6)',
+      weather: 'dust',
+      weatherColor: '#fb923c',
+      windStrength: 0.7,
+      archColor: '#f97316',
+      stars: 0.15,
+      aurora: false,
+    },
+    {
+      id: 'sakura',
+      name: 'Sakura Skyline',
+      skyTop: '#3b1d5e',
+      skyMid: '#be185d',
+      skyBottom: '#fbcfe8',
+      sunColor: '#fff1f2',
+      sunGlow: 'rgba(251, 207, 232, 0.52)',
+      sunX: 0.76,
+      sunY: 0.26,
+      sunR: 58,
+      cloudColor: 'rgba(255, 241, 242, 0.68)',
+      farMountain: '#6b21a8',
+      midMountain: '#4a1d4f',
+      nearRidge: '#2e1036',
+      obstacleMain: '#2e1435',
+      obstacleEdge: '#f472b6',
+      obstacleGlow: 'rgba(244, 114, 182, 0.52)',
+      weather: 'snow',
+      weatherColor: '#f9a8d4',
+      windStrength: 0.3,
+      archColor: '#f472b6',
+      stars: 0.35,
       aurora: false,
     },
     {
@@ -159,7 +227,35 @@
       obstacleEdge: '#facc15',
       obstacleGlow: 'rgba(250, 204, 21, 0.52)',
       weather: 'space',
+      weatherColor: '#fef08a',
+      windStrength: 0.15,
+      archColor: '#facc15',
       stars: 1,
+      aurora: false,
+    },
+    {
+      id: 'sandstorm',
+      name: 'Sandstorm Dune',
+      skyTop: '#451a03',
+      skyMid: '#b45309',
+      skyBottom: '#fde68a',
+      sunColor: '#fef3c7',
+      sunGlow: 'rgba(251, 191, 36, 0.45)',
+      sunX: 0.32,
+      sunY: 0.38,
+      sunR: 62,
+      cloudColor: 'rgba(253, 230, 138, 0.58)',
+      farMountain: '#92400e',
+      midMountain: '#78350f',
+      nearRidge: '#451a03',
+      obstacleMain: '#381e0a',
+      obstacleEdge: '#fbbf24',
+      obstacleGlow: 'rgba(251, 191, 36, 0.5)',
+      weather: 'dust',
+      weatherColor: '#fde68a',
+      windStrength: 1.0,
+      archColor: '#f59e0b',
+      stars: 0,
       aurora: false,
     },
     {
@@ -181,12 +277,40 @@
       obstacleEdge: '#f6c453',
       obstacleGlow: 'rgba(246, 196, 83, 0.48)',
       weather: 'city',
+      weatherColor: '#e2e8f0',
+      windStrength: 0.45,
+      archColor: '#f6c453',
       stars: 0.9,
+      aurora: true,
+    },
+    {
+      id: 'stratosphere',
+      name: 'Deep Stratosphere',
+      skyTop: '#020617',
+      skyMid: '#0c1f4a',
+      skyBottom: '#06b6d4',
+      sunColor: '#e0f2fe',
+      sunGlow: 'rgba(56, 189, 248, 0.52)',
+      sunX: 0.64,
+      sunY: 0.2,
+      sunR: 56,
+      cloudColor: 'rgba(125, 211, 252, 0.14)',
+      farMountain: '#0c2340',
+      midMountain: '#08182e',
+      nearRidge: '#030a18',
+      obstacleMain: '#0f1e38',
+      obstacleEdge: '#22d3ee',
+      obstacleGlow: 'rgba(34, 211, 238, 0.6)',
+      weather: 'space',
+      weatherColor: '#67e8f9',
+      windStrength: 0.55,
+      archColor: '#22d3ee',
+      stars: 1,
       aurora: true,
     },
   ];
 
-  // 7 distinct jet models with unique silhouettes, liveries, stats, and perks.
+  // 12 distinct jet models with unique silhouettes, liveries, stats, and perks.
   const JETS = [
     {
       id: 'sparrow',
@@ -225,6 +349,24 @@
       perks: { handling: 1.12, magnet: 1, xp: 1.05, credits: 1, boostRate: 1.08, startShield: 0 },
     },
     {
+      id: 'falcon',
+      name: 'Falcon Interceptor',
+      tier: 'INTERCEPTOR',
+      shape: 'interceptor',
+      cost: 420,
+      unlockLevel: 2,
+      body: '#dbeafe',
+      accent: '#0284c7',
+      trim: '#22d3ee',
+      canopy: '#0f172a',
+      flame: '#38bdf8',
+      speed: 76,
+      handling: 82,
+      bonusStat: 64,
+      perkText: '+18% handling & +15% cannon reload',
+      perks: { handling: 1.18, magnet: 1.05, xp: 1.06, credits: 1.04, boostRate: 1.12, startShield: 0, reloadMult: 0.85 },
+    },
+    {
       id: 'viper',
       name: 'Viper Delta',
       tier: 'INTERCEPTOR',
@@ -261,6 +403,24 @@
       perks: { handling: 1.18, magnet: 1.35, xp: 1.1, credits: 1.1, boostRate: 1.15, startShield: 0 },
     },
     {
+      id: 'phantom',
+      name: 'Phantom Ghost',
+      tier: 'STEALTH',
+      shape: 'phantom',
+      cost: 1650,
+      unlockLevel: 4,
+      body: '#18181b',
+      accent: '#7c3aed',
+      trim: '#e879f9',
+      canopy: '#c084fc',
+      flame: '#d946ef',
+      speed: 88,
+      handling: 88,
+      bonusStat: 84,
+      perkText: 'Faster side flip & +15% near-miss boost',
+      perks: { handling: 1.2, magnet: 1.12, xp: 1.14, credits: 1.1, boostRate: 1.22, startShield: 0, flipSpeed: 1.25, nearMissBoost: 1.15 },
+    },
+    {
       id: 'glacier',
       name: 'Glacier Concorde',
       tier: 'SUPERSONIC',
@@ -277,6 +437,24 @@
       bonusStat: 88,
       perkText: '+20% XP earned from all sources',
       perks: { handling: 1.2, magnet: 1.15, xp: 1.2, credits: 1.12, boostRate: 1.2, startShield: 0 },
+    },
+    {
+      id: 'valkyrie',
+      name: 'Valkyrie Tri',
+      tier: 'HEAVY',
+      shape: 'valkyrie',
+      cost: 2900,
+      unlockLevel: 6,
+      body: '#e5e7eb',
+      accent: '#b91c1c',
+      trim: '#facc15',
+      canopy: '#0f172a',
+      flame: '#fbbf24',
+      speed: 90,
+      handling: 86,
+      bonusStat: 90,
+      perkText: '+1 Max Hull & +20% blast radius',
+      perks: { handling: 1.22, magnet: 1.2, xp: 1.15, credits: 1.16, boostRate: 1.2, startShield: 0, hullBonus: 1, blastMult: 1.2 },
     },
     {
       id: 'solaris',
@@ -297,6 +475,24 @@
       perks: { handling: 1.24, magnet: 1.25, xp: 1.18, credits: 1.18, boostRate: 1.25, startShield: 1 },
     },
     {
+      id: 'starfire',
+      name: 'Starfire X',
+      tier: 'HYPER',
+      shape: 'starfire',
+      cost: 4600,
+      unlockLevel: 8,
+      body: '#ecfdf5',
+      accent: '#059669',
+      trim: '#fbbf24',
+      canopy: '#064e3b',
+      flame: '#34d399',
+      speed: 96,
+      handling: 93,
+      bonusStat: 95,
+      perkText: '+2 Cannon Ammo & +30% boost recharge',
+      perks: { handling: 1.26, magnet: 1.3, xp: 1.2, credits: 1.2, boostRate: 1.3, startShield: 0, ammoBonus: 2 },
+    },
+    {
       id: 'phoenix',
       name: 'Phoenix Apex',
       tier: 'ORBITAL',
@@ -314,7 +510,135 @@
       perkText: '+1 Shield, +25% credits & +25% XP',
       perks: { handling: 1.28, magnet: 1.4, xp: 1.25, credits: 1.25, boostRate: 1.35, startShield: 1 },
     },
+    {
+      id: 'zenith',
+      name: 'Zenith Nova',
+      tier: 'APEX',
+      shape: 'zenith',
+      cost: 8500,
+      unlockLevel: 14,
+      body: '#0f172a',
+      accent: '#eab308',
+      trim: '#22d3ee',
+      canopy: '#38bdf8',
+      flame: '#22d3ee',
+      speed: 100,
+      handling: 100,
+      bonusStat: 100,
+      perkText: '+1 Shield, +1 Hull, +35% XP & credits',
+      perks: { handling: 1.32, magnet: 1.45, xp: 1.35, credits: 1.35, boostRate: 1.4, startShield: 1, hullBonus: 1, ammoBonus: 1 },
+    },
   ];
+
+  // 8 unlockable permanent perks (equip up to 3 at once).
+  const PERKS = [
+    {
+      id: 'ext_mag',
+      name: 'Extended Mag',
+      tag: 'CANNON',
+      tagClass: 'cyan',
+      cost: 350,
+      unlockLevel: 1,
+      desc: 'Expands plasma cannon magazine by +3 shots before reloading.',
+    },
+    {
+      id: 'rapid_reload',
+      name: 'Quick Loader',
+      tag: 'CANNON',
+      tagClass: 'cyan',
+      cost: 550,
+      unlockLevel: 2,
+      desc: 'Cuts cannon reload duration by 35% for relentless fire.',
+    },
+    {
+      id: 'windbreaker',
+      name: 'Gyro Stabilizer',
+      tag: 'FLIGHT',
+      tagClass: 'emerald',
+      cost: 750,
+      unlockLevel: 2,
+      desc: 'Reduces crosswind gust drift by 80% and adds +20% boost regen.',
+    },
+    {
+      id: 'hull_plate',
+      name: 'Reinforced Hull',
+      tag: 'DEFENSE',
+      tagClass: 'orange',
+      cost: 900,
+      unlockLevel: 3,
+      desc: 'Adds +1 maximum hull integrity heart on every flight.',
+    },
+    {
+      id: 'flip_impulse',
+      name: 'Aero Dodge',
+      tag: 'FLIGHT',
+      tagClass: 'emerald',
+      cost: 1100,
+      unlockLevel: 3,
+      desc: 'Side flips grant 0.55s brief invulnerability and +10 boost.',
+    },
+    {
+      id: 'aegis_core',
+      name: 'Aegis Core',
+      tag: 'DEFENSE',
+      tagClass: 'cyan',
+      cost: 1400,
+      unlockLevel: 4,
+      desc: 'Starts every flight with an extra +1 energy shield layer.',
+    },
+    {
+      id: 'gold_rush',
+      name: 'Gold Rush',
+      tag: 'ECONOMY',
+      tagClass: 'gold',
+      cost: 1800,
+      unlockLevel: 5,
+      desc: 'Boosts credits earned from coins, crates, and flights by +30%.',
+    },
+    {
+      id: 'hyper_cap',
+      name: 'Plasma Overcharge',
+      tag: 'CANNON',
+      tagClass: 'orange',
+      cost: 2200,
+      unlockLevel: 6,
+      desc: '1.45× cannon blast radius and +45% XP from hazard kills.',
+    },
+  ];
+
+  // Weekly resetting leaderboard reward tiers (UTC ISO week, Mon 00:00 reset).
+  const WEEKLY_REWARD_TIERS = [
+    { label: '#1 Champion', minRank: 1, maxRank: 1, credits: 2500, xp: 1200 },
+    { label: '#2–3 Podium', minRank: 2, maxRank: 3, credits: 1200, xp: 650 },
+    { label: '#4–10 Ace', minRank: 4, maxRank: 10, credits: 550, xp: 300 },
+    { label: '#11–50 Contender', minRank: 11, maxRank: 50, credits: 200, xp: 120 },
+  ];
+
+  function getWeeklyRewardForRank(rank) {
+    if (!Number.isFinite(rank) || rank < 1) return null;
+    return WEEKLY_REWARD_TIERS.find((t) => rank >= t.minRank && rank <= t.maxRank) || null;
+  }
+
+  function getWeekKey(date = new Date()) {
+    const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    const dayNum = d.getUTCDay() || 7;
+    d.setUTCDate(d.getUTCDate() + 4 - dayNum);
+    const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+    const weekNo = Math.ceil((((d - yearStart) / 86400000) + 1) / 7);
+    return `${d.getUTCFullYear()}-W${String(weekNo).padStart(2, '0')}`;
+  }
+
+  function getPrevWeekKey(date = new Date()) {
+    return getWeekKey(new Date(date.getTime() - 7 * 86400000));
+  }
+
+  function getNextWeeklyResetMs(date = new Date()) {
+    const d = new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth(), date.getUTCDate()));
+    const dayNum = d.getUTCDay() || 7; // Mon=1 .. Sun=7
+    const daysUntilNextMon = 8 - dayNum;
+    d.setUTCDate(d.getUTCDate() + daysUntilNextMon);
+    return d.getTime();
+  }
 
   // Endless upgrades that scale infinitely.
   const UPGRADES = [
@@ -349,6 +673,14 @@
       baseCost: 150,
       growth: 1.52,
       bonusText: (lvl) => `+${lvl * 10}% credits`,
+    },
+    {
+      id: 'cannon',
+      name: 'Plasma Capacitor',
+      desc: 'Accelerates cannon reload speed and adds bonus points per hazard destroyed.',
+      baseCost: 160,
+      growth: 1.5,
+      bonusText: (lvl) => `−${Math.min(55, lvl * 6)}% reload · +${lvl * 18} kill pts`,
     },
   ];
 
@@ -460,7 +792,12 @@
         magnet: 0,
         xpSensor: 0,
         bounty: 0,
+        cannon: 0,
       },
+      callsign: '',
+      unlockedPerks: [],
+      equippedPerks: [],
+      claimedWeeks: [],
       missions: [createMission(1, 0), createMission(1, 1), createMission(1, 2)],
       soundEnabled: true,
       controlMode: 'touch',
@@ -479,15 +816,33 @@
         if (!raw) return defaultSave();
         const parsed = JSON.parse(raw);
         const base = defaultSave();
+        const allowedJetIds = new Set(JETS.map((j) => j.id));
+        const allowedPerkIds = new Set(PERKS.map((p) => p.id));
+        const unlockedPerks = Array.isArray(parsed.unlockedPerks)
+          ? [...new Set(parsed.unlockedPerks.filter((id) => allowedPerkIds.has(id)))]
+          : [];
+        const equippedPerks = Array.isArray(parsed.equippedPerks)
+          ? [...new Set(parsed.equippedPerks.filter((id) => unlockedPerks.includes(id)))].slice(0, 3)
+          : [];
+        const claimedWeeks = Array.isArray(parsed.claimedWeeks)
+          ? [...new Set(parsed.claimedWeeks.filter((w) => typeof w === 'string' && /^\d{4}-W\d{2}$/.test(w)))].slice(-52)
+          : [];
+        const callsign = typeof parsed.callsign === 'string'
+          ? parsed.callsign.trim().replace(/[^\w\s-]/g, '').slice(0, 18)
+          : '';
         const merged = {
           ...base,
           ...parsed,
+          callsign,
           controlMode: parsed.controlMode === 'tilt' ? 'tilt' : 'touch',
           controlSensitivity: Math.min(1.8, Math.max(0.5, Number(parsed.controlSensitivity) || 1.0)),
           upgrades: { ...base.upgrades, ...(parsed.upgrades || {}) },
           unlockedJets: Array.isArray(parsed.unlockedJets) && parsed.unlockedJets.length
-            ? [...new Set(['sparrow', ...parsed.unlockedJets])]
+            ? [...new Set(['sparrow', ...parsed.unlockedJets.filter((id) => allowedJetIds.has(id))])]
             : ['sparrow'],
+          unlockedPerks,
+          equippedPerks,
+          claimedWeeks,
           missions: Array.isArray(parsed.missions) && parsed.missions.length === 3
             ? parsed.missions
             : base.missions,
@@ -833,12 +1188,18 @@
   window.JET_DATA = {
     BIOMES,
     JETS,
+    PERKS,
     UPGRADES,
+    WEEKLY_REWARD_TIERS,
     SaveManager,
     getRankTitle,
     toRoman,
     xpForLevel,
     getUpgradeCost,
+    getWeeklyRewardForRank,
+    getWeekKey,
+    getPrevWeekKey,
+    getNextWeeklyResetMs,
     generateCheckpointRewards,
     drawJet,
   };

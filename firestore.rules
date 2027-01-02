@@ -2,28 +2,46 @@ rules_version = '2';
 
 // Assumed Data Model:
 // Collection saves (ID: Firebase Auth UID) ->
-//   uid: string (required, immutable, == userId == request.auth.uid, size <= 128)
-//   credits: number (required, 0..100000000)
-//   level: number (required, 1..10000)
-//   xp: number (required, 0..100000000)
-//   bestDistance: number (required, 0..100000000)
-//   bestScore: number (required, 0..1000000000)
-//   totalCheckpoints: number (required, 0..1000000)
-//   totalFlights: number (required, 0..1000000)
-//   unlockedJets: list<string> (required, 1..20 unique items)
-//   equippedJet: string (required, size 1..40, must match an unlocked jet ID)
-//   upgrades: map (required, keys only engine/magnet/xpSensor/bounty, numbers 0..1000)
+//   uid: string (required, immutable, == userId == request.auth.uid, size 1..128)
+//   callsign: string (required, size 0..18, safe chars ^[A-Za-z0-9 _-]{0,18}$)
+//   credits: int (required, 0..100000000)
+//   level: int (required, 1..10000)
+//   xp: int (required, 0..100000000)
+//   bestDistance: int (required, 0..100000000)
+//   bestScore: int (required, 0..1000000000)
+//   totalCheckpoints: int (required, 0..1000000)
+//   totalFlights: int (required, 0..1000000)
+//   unlockedJets: list<string> (required, 1..12 unique allowlisted jet IDs, includes 'sparrow')
+//   equippedJet: string (required, in unlockedJets)
+//   unlockedPerks: list<string> (required, 0..8 unique allowlisted perk IDs)
+//   equippedPerks: list<string> (required, 0..3 unique allowlisted perk IDs, subset of unlockedPerks)
+//   claimedWeeks: list<string> (required, 0..52 unique week keys)
+//   upgrades: map (required, exact keys engine/magnet/xpSensor/bounty/cannon, ints 0..1000)
 //   controlMode: string (required, 'touch' or 'tilt')
 //   controlSensitivity: number (required, 0.5..1.8)
-//   updatedAt: timestamp (required)
+//   updatedAt: timestamp (required, == request.time)
+//
+// Collection leaderboards_global (ID: Firebase Auth UID, non-PII public rankings) ->
+//   uid: string (required, immutable, == userId == request.auth.uid, size 1..128)
+//   pilotName: string (required, size 1..20, safe chars ^[A-Za-z0-9][A-Za-z0-9 _.-]{0,19}$)
+//   bestScore: int (required, 0..1000000000, non-decreasing on update)
+//   bestDistance: int (required, 0..100000000, non-decreasing on update)
+//   bestCheckpoints: int (required, 0..100000, non-decreasing on update)
+//   jetId: string (required, allowlisted jet ID)
+//   level: int (required, 1..10000)
+//   updatedAt: timestamp (required, == request.time)
+//
+// Subcollection leaderboards_weekly/{weekKey}/entries/{userId} (weekKey matches ^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$) ->
+//   Same as leaderboards_global plus:
+//   weekKey: string (required, immutable, == path {weekKey})
 //
 // Access Matrix:
-// Collection saves ->
-//   get: owner only (request.auth.uid == userId)
-//   list: denied (private per-user save documents)
-//   create: owner only, uid == userId == request.auth.uid, valid PlayerSave schema
-//   update: owner only, uid immutable, valid PlayerSave schema
-//   delete: owner only
+// saves/{userId} ->
+//   get: owner only; list: denied; create/update: owner only + schema + updatedAt == request.time; delete: owner only
+// leaderboards_global/{userId} ->
+//   get: public (non-PII rankings); list: public with 0 < limit <= 100; create/update: owner only + schema + monotonic stats; delete: owner only
+// leaderboards_weekly/{weekKey}/entries/{userId} ->
+//   get: public (non-PII rankings); list: public with 0 < limit <= 100; create/update: owner only + schema + weekKey match + monotonic stats; delete: owner only
 
 service cloud.firestore {
   match /databases/{database}/documents {
@@ -47,44 +65,114 @@ service cloud.firestore {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
 
+    function allowedJets() {
+      return [
+        'sparrow', 'kestrel', 'falcon', 'viper', 'tempest', 'phantom',
+        'glacier', 'valkyrie', 'solaris', 'starfire', 'phoenix', 'zenith'
+      ];
+    }
+
+    function allowedPerks() {
+      return [
+        'ext_mag', 'rapid_reload', 'windbreaker', 'hull_plate',
+        'flip_impulse', 'aegis_core', 'gold_rush', 'hyper_cap'
+      ];
+    }
+
     function isValidUpgrades(up) {
       return up is map
-        && up.keys().hasAll(['engine', 'magnet', 'xpSensor', 'bounty'])
-        && up.keys().hasOnly(['engine', 'magnet', 'xpSensor', 'bounty'])
-        && up.engine is number && up.engine >= 0 && up.engine <= 1000
-        && up.magnet is number && up.magnet >= 0 && up.magnet <= 1000
-        && up.xpSensor is number && up.xpSensor >= 0 && up.xpSensor <= 1000
-        && up.bounty is number && up.bounty >= 0 && up.bounty <= 1000;
+        && up.keys().hasAll(['engine', 'magnet', 'xpSensor', 'bounty', 'cannon'])
+        && up.keys().hasOnly(['engine', 'magnet', 'xpSensor', 'bounty', 'cannon'])
+        && up.engine is int && up.engine >= 0 && up.engine <= 1000
+        && up.magnet is int && up.magnet >= 0 && up.magnet <= 1000
+        && up.xpSensor is int && up.xpSensor >= 0 && up.xpSensor <= 1000
+        && up.bounty is int && up.bounty >= 0 && up.bounty <= 1000
+        && up.cannon is int && up.cannon >= 0 && up.cannon <= 1000;
+    }
+
+    function isValidWeekKey(weekKey) {
+      return weekKey is string && weekKey.matches('^[0-9]{4}-W(0[1-9]|[1-4][0-9]|5[0-3])$');
     }
 
     function isValidPlayerSave(data) {
       return hasRequiredFields(data, [
-          'uid', 'credits', 'level', 'xp', 'bestDistance', 'bestScore',
+          'uid', 'callsign', 'credits', 'level', 'xp', 'bestDistance', 'bestScore',
           'totalCheckpoints', 'totalFlights', 'unlockedJets', 'equippedJet',
-          'upgrades', 'controlMode', 'controlSensitivity', 'updatedAt'
+          'unlockedPerks', 'equippedPerks', 'claimedWeeks', 'upgrades',
+          'controlMode', 'controlSensitivity', 'updatedAt'
         ])
         && hasOnlyAllowedFields(data, [
-          'uid', 'credits', 'level', 'xp', 'bestDistance', 'bestScore',
+          'uid', 'callsign', 'credits', 'level', 'xp', 'bestDistance', 'bestScore',
           'totalCheckpoints', 'totalFlights', 'unlockedJets', 'equippedJet',
-          'upgrades', 'controlMode', 'controlSensitivity', 'updatedAt'
+          'unlockedPerks', 'equippedPerks', 'claimedWeeks', 'upgrades',
+          'controlMode', 'controlSensitivity', 'updatedAt'
         ])
         && data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
-        && data.credits is number && data.credits >= 0 && data.credits <= 100000000
-        && data.level is number && data.level >= 1 && data.level <= 10000
-        && data.xp is number && data.xp >= 0 && data.xp <= 100000000
-        && data.bestDistance is number && data.bestDistance >= 0 && data.bestDistance <= 100000000
-        && data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 1000000000
-        && data.totalCheckpoints is number && data.totalCheckpoints >= 0 && data.totalCheckpoints <= 1000000
-        && data.totalFlights is number && data.totalFlights >= 0 && data.totalFlights <= 1000000
+        && data.callsign is string && data.callsign.size() <= 18
+        && data.callsign.matches('^[A-Za-z0-9 _-]{0,18}$')
+        && data.credits is int && data.credits >= 0 && data.credits <= 100000000
+        && data.level is int && data.level >= 1 && data.level <= 10000
+        && data.xp is int && data.xp >= 0 && data.xp <= 100000000
+        && data.bestDistance is int && data.bestDistance >= 0 && data.bestDistance <= 100000000
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 1000000000
+        && data.totalCheckpoints is int && data.totalCheckpoints >= 0 && data.totalCheckpoints <= 1000000
+        && data.totalFlights is int && data.totalFlights >= 0 && data.totalFlights <= 1000000
         && data.unlockedJets is list
-        && data.unlockedJets.size() >= 1 && data.unlockedJets.size() <= 20
+        && data.unlockedJets.size() >= 1 && data.unlockedJets.size() <= 12
         && data.unlockedJets.size() == data.unlockedJets.toSet().size()
-        && data.equippedJet is string && data.equippedJet.size() >= 1 && data.equippedJet.size() <= 40
-        && data.equippedJet in data.unlockedJets
+        && data.unlockedJets.hasOnly(allowedJets())
+        && 'sparrow' in data.unlockedJets
+        && data.equippedJet is string && data.equippedJet in data.unlockedJets
+        && data.unlockedPerks is list
+        && data.unlockedPerks.size() <= 8
+        && data.unlockedPerks.size() == data.unlockedPerks.toSet().size()
+        && data.unlockedPerks.hasOnly(allowedPerks())
+        && data.equippedPerks is list
+        && data.equippedPerks.size() <= 3
+        && data.equippedPerks.size() == data.equippedPerks.toSet().size()
+        && data.equippedPerks.hasOnly(allowedPerks())
+        && data.unlockedPerks.hasAll(data.equippedPerks)
+        && data.claimedWeeks is list
+        && data.claimedWeeks.size() <= 52
+        && data.claimedWeeks.size() == data.claimedWeeks.toSet().size()
         && isValidUpgrades(data.upgrades)
         && data.controlMode is string && (data.controlMode == 'touch' || data.controlMode == 'tilt')
         && data.controlSensitivity is number && data.controlSensitivity >= 0.5 && data.controlSensitivity <= 1.8
-        && data.updatedAt is timestamp;
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidLeaderboardBase(data) {
+      return data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128
+        && data.pilotName is string && data.pilotName.size() >= 1 && data.pilotName.size() <= 20
+        && data.pilotName.matches('^[A-Za-z0-9][A-Za-z0-9 _.-]{0,19}$')
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 1000000000
+        && data.bestDistance is int && data.bestDistance >= 0 && data.bestDistance <= 100000000
+        && data.bestCheckpoints is int && data.bestCheckpoints >= 0 && data.bestCheckpoints <= 100000
+        && data.jetId is string && data.jetId in allowedJets()
+        && data.level is int && data.level >= 1 && data.level <= 10000
+        && data.updatedAt is timestamp && data.updatedAt == request.time;
+    }
+
+    function isValidGlobalEntry(data) {
+      return hasRequiredFields(data, [
+          'uid', 'pilotName', 'bestScore', 'bestDistance', 'bestCheckpoints', 'jetId', 'level', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'uid', 'pilotName', 'bestScore', 'bestDistance', 'bestCheckpoints', 'jetId', 'level', 'updatedAt'
+        ])
+        && isValidLeaderboardBase(data);
+    }
+
+    function isValidWeeklyEntry(data, weekKey) {
+      return isValidWeekKey(weekKey)
+        && hasRequiredFields(data, [
+          'uid', 'pilotName', 'bestScore', 'bestDistance', 'bestCheckpoints', 'jetId', 'level', 'weekKey', 'updatedAt'
+        ])
+        && hasOnlyAllowedFields(data, [
+          'uid', 'pilotName', 'bestScore', 'bestDistance', 'bestCheckpoints', 'jetId', 'level', 'weekKey', 'updatedAt'
+        ])
+        && data.weekKey is string && data.weekKey == weekKey
+        && isValidLeaderboardBase(data);
     }
 
     match /saves/{userId} {
@@ -96,7 +184,46 @@ service cloud.firestore {
         && isValidPlayerSave(request.resource.data);
       allow update: if isOwner(userId)
         && areImmutableFieldsUnchanged(['uid'])
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid
         && isValidPlayerSave(request.resource.data);
+      allow delete: if isOwner(userId);
+    }
+
+    match /leaderboards_global/{userId} {
+      allow get: if true;
+      allow list: if request.query.limit != null && request.query.limit > 0 && request.query.limit <= 100;
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && isValidGlobalEntry(request.resource.data);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid'])
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && isValidGlobalEntry(request.resource.data)
+        && request.resource.data.bestScore >= resource.data.bestScore
+        && request.resource.data.bestDistance >= resource.data.bestDistance
+        && request.resource.data.bestCheckpoints >= resource.data.bestCheckpoints;
+      allow delete: if isOwner(userId);
+    }
+
+    match /leaderboards_weekly/{weekKey}/entries/{userId} {
+      allow get: if true;
+      allow list: if isValidWeekKey(weekKey)
+        && request.query.limit != null && request.query.limit > 0 && request.query.limit <= 100;
+      allow create: if isOwner(userId)
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && isValidWeeklyEntry(request.resource.data, weekKey);
+      allow update: if isOwner(userId)
+        && areImmutableFieldsUnchanged(['uid', 'weekKey'])
+        && request.resource.data.uid == userId
+        && request.resource.data.uid == request.auth.uid
+        && isValidWeeklyEntry(request.resource.data, weekKey)
+        && request.resource.data.bestScore >= resource.data.bestScore
+        && request.resource.data.bestDistance >= resource.data.bestDistance
+        && request.resource.data.bestCheckpoints >= resource.data.bestCheckpoints;
       allow delete: if isOwner(userId);
     }
 

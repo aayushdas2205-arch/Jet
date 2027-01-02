@@ -42,6 +42,9 @@
             <div id="hudCpFill" class="progress-fill"></div>
           </div>
         </div>
+        <div id="hudWindPill" class="wind-pill hidden" aria-label="Crosswind gust indicator">
+          <span id="hudWindText" class="mono">WIND →</span>
+        </div>
       </div>
 
       <div class="hud-right">
@@ -136,12 +139,22 @@
         </div>
         <div class="menu-top-right">
           <button id="btnOtaCheck" class="ota-pill hidden" type="button" title="Check for in-app OTA update">
-            <span id="otaVersionLabel" class="mono">v1.1</span>
+            <span id="otaVersionLabel" class="mono">v1.4</span>
           </button>
           <div class="currency-pill">
             <span class="chip-icon coin-icon" aria-hidden="true"></span>
             <span id="menuCredits" class="mono">0</span>
           </div>
+          <button id="btnRanksMenu" class="icon-btn glass-btn" type="button" aria-label="Leaderboards" title="Global & Weekly Leaderboards">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M6 9H4.5a2.5 2.5 0 0 1 0-5H6"></path>
+              <path d="M18 9h1.5a2.5 2.5 0 0 0 0-5H18"></path>
+              <path d="M4 22h16"></path>
+              <path d="M10 14.66V17c0 .55-.47.98-.97 1.21C7.85 18.75 7 20.24 7 22"></path>
+              <path d="M14 14.66V17c0 .55.47.98.97 1.21C16.15 18.75 17 20.24 17 22"></path>
+              <path d="M18 2H6v7a6 6 0 0 0 12 0V2Z"></path>
+            </svg>
+          </button>
           <button id="btnSoundMenu" class="icon-btn glass-btn" type="button" aria-label="Toggle Sound" title="Toggle Sound (M)">
             <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
               <path d="M11 5L6 9H2v6h4l5 4V5z"></path>
@@ -251,13 +264,23 @@
 
         <nav class="tab-bar" role="tablist">
           <button class="tab-btn active" data-tab="jets" role="tab" aria-selected="true" type="button">Jet Models</button>
-          <button class="tab-btn" data-tab="upgrades" role="tab" aria-selected="false" type="button">Endless Upgrades</button>
+          <button class="tab-btn" data-tab="perks" role="tab" aria-selected="false" type="button">Perks</button>
+          <button class="tab-btn" data-tab="upgrades" role="tab" aria-selected="false" type="button">Upgrades</button>
           <button class="tab-btn" data-tab="missions" role="tab" aria-selected="false" type="button">Missions</button>
+          <button class="tab-btn" data-tab="ranks" role="tab" aria-selected="false" type="button">Ranks</button>
           <button class="tab-btn" data-tab="cloud" role="tab" aria-selected="false" type="button">Cloud &amp; Save</button>
         </nav>
 
         <div id="tabJets" class="tab-panel active">
           <div id="jetGrid" class="jet-grid"></div>
+        </div>
+
+        <div id="tabPerks" class="tab-panel">
+          <div class="perks-header-row">
+            <p class="panel-note">Unlock permanent tactical perks and equip up to 3 active slots before flying.</p>
+            <span id="perkSlotsBadge" class="perk-slot-badge mono">Equipped 0 / 3</span>
+          </div>
+          <div id="perkGrid" class="perk-grid"></div>
         </div>
 
         <div id="tabUpgrades" class="tab-panel">
@@ -268,6 +291,33 @@
         <div id="tabMissions" class="tab-panel">
           <p class="panel-note">Completing a contract immediately grants bonus credits &amp; XP and assigns a new endless mission.</p>
           <div id="missionList" class="mission-list"></div>
+        </div>
+
+        <div id="tabRanks" class="tab-panel">
+          <div class="ranks-toolbar">
+            <div class="mode-toggle" role="tablist" aria-label="Leaderboard scope">
+              <button id="btnRankGlobal" class="mode-btn active" type="button">Global All-Time</button>
+              <button id="btnRankWeekly" class="mode-btn" type="button">Weekly Cup</button>
+            </div>
+            <span id="rankResetTimer" class="reset-pill mono hidden">Resets in —</span>
+          </div>
+
+          <div class="callsign-bar">
+            <input id="callsignInput" class="callsign-input" type="text" maxlength="18" placeholder="Set public pilot callsign (e.g. SkyAce)" aria-label="Public pilot callsign" />
+            <button id="btnSaveCallsign" class="btn-secondary btn-compact" type="button">Save Name</button>
+            <button id="btnRefreshRanks" class="btn-ghost btn-compact" type="button">Refresh</button>
+          </div>
+
+          <div id="weeklyRewardsCard" class="weekly-rewards-card hidden">
+            <div class="weekly-rewards-head">
+              <span class="weekly-rewards-title">WEEKLY REWARDS · <span id="weeklyWeekLabel" class="mono"></span></span>
+              <button id="btnClaimWeekly" class="btn-primary btn-compact" type="button">Claim Last Week</button>
+            </div>
+            <div id="rewardTiersRow" class="reward-tiers-row"></div>
+          </div>
+
+          <p id="leaderboardStatus" class="panel-note">Loading rankings…</p>
+          <div id="leaderboardList" class="leaderboard-list"></div>
         </div>
 
         <div id="tabCloud" class="tab-panel">
