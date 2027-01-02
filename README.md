@@ -42,7 +42,9 @@ Once GitHub Pages is enabled, you can play directly at:
 
 Download the latest offline fullscreen **`JET-3D.apk`** from [GitHub Releases](https://github.com/aayushdas2205-arch/Jet/releases/latest).
 
-**Automatic In-App OTA Updates (`v1.1+`):** Once you install the `v1.1` APK, you never need to download a new APK for future game, UI, 3D model, or bugfix updates! Every push to `main` automatically publishes a SHA-256 delta manifest (`ota-manifest.json`) on GitHub Pages. The app silently checks for updates on launch (or anytime via the top-right `v1.1` button), downloads **only changed files**, verifies checksums, and prompts you to tap to apply in place. *(A new APK is only needed if native Android code or permissions change.)*
+**Automatic In-App OTA Updates (`v1.1+`):** Once you install the `v1.1+` APK, you never need to download a new APK for future game, UI, 3D model, or bugfix updates! Every push to `main` automatically publishes a SHA-256 delta manifest (`ota-manifest.json`) on GitHub Pages. The app silently checks for updates on launch (or anytime via the top-right version button), downloads **only changed files**, verifies checksums, and prompts you to tap to apply in place. *(A new APK is only needed if native Android code or permissions change.)*
+
+See [CHANGELOG.md](CHANGELOG.md) for the complete patch notes and update history across all APK and OTA releases.
 
 ## Run Locally
 
