@@ -52,6 +52,7 @@
     btnSoundHud: $('btnSoundHud'),
     btnSoundMenu: $('btnSoundMenu'),
     btnRanksMenu: $('btnRanksMenu'),
+    btnAccountMenu: $('btnAccountMenu'),
     btnPause: $('btnPause'),
     toastStack: $('toastStack'),
 
@@ -77,6 +78,7 @@
     menuMissionSummary: $('menuMissionSummary'),
     btnPlay: $('btnPlay'),
     btnHangar: $('btnHangar'),
+    btnSocial: $('btnSocial'),
     btnMissionsOpen: $('btnMissionsOpen'),
 
     checkpointOverlay: $('checkpointOverlay'),
@@ -93,6 +95,10 @@
     perkGrid: $('perkGrid'),
     upgradeGrid: $('upgradeGrid'),
     missionList: $('missionList'),
+
+    socialOverlay: $('socialOverlay'),
+    socialCredits: $('socialCredits'),
+    btnSocialClose: $('btnSocialClose'),
 
     btnRankGlobal: $('btnRankGlobal'),
     btnRankWeekly: $('btnRankWeekly'),
@@ -385,6 +391,13 @@
 
   function openHangar(initialTab = 'jets') {
     window.soundEngine.click();
+    if (!els.socialOverlay.classList.contains('hidden')) {
+      els.socialOverlay.classList.add('hidden');
+      if (resetTimerId) {
+        clearInterval(resetTimerId);
+        resetTimerId = null;
+      }
+    }
     els.hangarOverlay.classList.remove('hidden');
     switchTab(initialTab);
     renderHangar();
@@ -415,16 +428,36 @@
       cancelAnimationFrame(previewRaf);
       previewRaf = null;
     }
-    if (resetTimerId) {
-      clearInterval(resetTimerId);
-      resetTimerId = null;
-    }
     game.refreshJetModel?.();
     refreshMenu();
   }
 
+  function openSocial(initialTab = 'ranks') {
+    window.soundEngine.click();
+    if (!els.hangarOverlay.classList.contains('hidden')) {
+      els.hangarOverlay.classList.add('hidden');
+      if (previewRaf) {
+        cancelAnimationFrame(previewRaf);
+        previewRaf = null;
+      }
+    }
+    els.socialOverlay.classList.remove('hidden');
+    els.socialCredits.textContent = formatNum(save.data.credits);
+    switchSocialTab(initialTab);
+  }
+
+  function closeSocial() {
+    window.soundEngine.click();
+    els.socialOverlay.classList.add('hidden');
+    if (resetTimerId) {
+      clearInterval(resetTimerId);
+      resetTimerId = null;
+    }
+    refreshMenu();
+  }
+
   function switchTab(tab) {
-    document.querySelectorAll('.tab-btn').forEach((btn) => {
+    els.hangarOverlay.querySelectorAll('.tab-btn').forEach((btn) => {
       const active = btn.dataset.tab === tab;
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-selected', String(active));
@@ -433,6 +466,14 @@
     $('tabPerks').classList.toggle('active', tab === 'perks');
     $('tabUpgrades').classList.toggle('active', tab === 'upgrades');
     $('tabMissions').classList.toggle('active', tab === 'missions');
+  }
+
+  function switchSocialTab(tab) {
+    els.socialOverlay.querySelectorAll('.social-tab-btn').forEach((btn) => {
+      const active = btn.dataset.socialTab === tab;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    });
     $('tabRanks').classList.toggle('active', tab === 'ranks');
     $('tabCloud').classList.toggle('active', tab === 'cloud');
 
@@ -440,6 +481,7 @@
       els.callsignInput.value = save.data.callsign || '';
       updateResetTimer();
       if (!resetTimerId) resetTimerId = setInterval(updateResetTimer, 30000);
+      renderWeeklyTiers();
       loadLeaderboard(activeRankMode);
     } else if (resetTimerId) {
       clearInterval(resetTimerId);
@@ -449,11 +491,12 @@
 
   function renderHangar() {
     els.hangarCredits.textContent = formatNum(save.data.credits);
+    if (els.socialCredits) els.socialCredits.textContent = formatNum(save.data.credits);
     renderJetGrid();
     renderPerkGrid();
     renderUpgradeGrid();
     renderMissionList();
-    if ($('tabRanks').classList.contains('active')) {
+    if (!els.socialOverlay.classList.contains('hidden') && $('tabRanks').classList.contains('active')) {
       renderWeeklyTiers();
     }
   }
@@ -724,8 +767,8 @@
       const myUid = window.JetCloud.getStatus?.().user?.uid || null;
       if (!res.entries.length) {
         els.leaderboardStatus.textContent = activeRankMode === 'weekly'
-          ? `No flights recorded yet for ${res.weekKey}. Sign in under Cloud & Save and fly to claim #1!`
-          : 'No global flights posted yet. Sign in under Cloud & Save and fly to set the first record!';
+          ? `No flights recorded yet for ${res.weekKey}. Sign in under Account Sync and fly to claim #1!`
+          : 'No global flights posted yet. Sign in under Account Sync and fly to set the first record!';
         return;
       }
       els.leaderboardStatus.textContent = activeRankMode === 'weekly'
@@ -776,7 +819,7 @@
       return;
     }
     if (!window.JetCloud?.getStatus?.().user) {
-      showToast('Sign in under Cloud & Save to claim weekly rewards', 'gold');
+      showToast('Sign in under Account Sync to claim weekly rewards', 'gold');
       return;
     }
     els.btnClaimWeekly.disabled = true;
@@ -902,12 +945,27 @@
 
   els.btnPlay.addEventListener('click', () => game.startRun());
   els.btnHangar.addEventListener('click', () => openHangar('jets'));
+  els.btnSocial.addEventListener('click', () => openSocial('ranks'));
   els.btnMissionsOpen.addEventListener('click', () => openHangar('missions'));
-  els.btnRanksMenu.addEventListener('click', () => openHangar('ranks'));
+  els.btnRanksMenu.addEventListener('click', () => openSocial('ranks'));
+  els.btnAccountMenu.addEventListener('click', () => openSocial('cloud'));
   els.btnHangarClose.addEventListener('click', closeHangar);
+  els.btnSocialClose.addEventListener('click', closeSocial);
   els.btnSoundHud.addEventListener('click', toggleMute);
   els.btnSoundMenu.addEventListener('click', toggleMute);
   els.btnPause.addEventListener('click', () => game.togglePause());
+
+  els.hangarOverlay.addEventListener('click', (e) => {
+    if (e.target === els.hangarOverlay) closeHangar();
+  });
+  els.socialOverlay.addEventListener('click', (e) => {
+    if (e.target === els.socialOverlay) closeSocial();
+  });
+  window.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    if (!els.socialOverlay.classList.contains('hidden')) closeSocial();
+    else if (!els.hangarOverlay.classList.contains('hidden')) closeHangar();
+  });
 
   els.btnRankGlobal.addEventListener('click', () => {
     window.soundEngine.click();
@@ -1002,10 +1060,17 @@
   });
   els.btnGoMenu.addEventListener('click', () => game.returnToMenu());
 
-  document.querySelectorAll('.tab-btn').forEach((btn) => {
+  els.hangarOverlay.querySelectorAll('.tab-btn').forEach((btn) => {
     btn.addEventListener('click', () => {
       window.soundEngine.click();
       switchTab(btn.dataset.tab);
+    });
+  });
+
+  els.socialOverlay.querySelectorAll('.social-tab-btn').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      window.soundEngine.click();
+      switchSocialTab(btn.dataset.socialTab);
     });
   });
 
@@ -1120,6 +1185,12 @@
       if (!els.hangarOverlay.classList.contains('hidden')) {
         renderHangar();
       }
+      if (!els.socialOverlay.classList.contains('hidden')) {
+        els.socialCredits.textContent = formatNum(save.data.credits);
+        if ($('tabRanks').classList.contains('active')) {
+          renderWeeklyTiers();
+        }
+      }
       showToast(label, 'emerald');
     }
 
@@ -1228,14 +1299,14 @@
         if (res.synced) {
           applyMerged(res.merged, res.hadRemote ? 'Cloud save synced!' : 'Cloud backup created!');
           if (!res.hadRemote) {
-            setNote('Signed in, but no cloud backup was found yet for this Google account. Open the web game, sign in under Cloud & Save with the same Google account, then tap Sync Now on both.');
+            setNote('Signed in, but no cloud backup was found yet for this Google account. Open the web game, sign in under Account Sync with the same Google account, then tap Sync Now on both.');
           } else {
             setNote('');
           }
           if ((res.merged.bestScore || 0) > 0 && typeof window.JetCloud.submitScore === 'function') {
             window.JetCloud.submitScore(res.merged, null).catch(() => {});
           }
-          if ($('tabRanks').classList.contains('active')) {
+          if (!els.socialOverlay.classList.contains('hidden') && $('tabRanks').classList.contains('active')) {
             loadLeaderboard(activeRankMode);
           }
         }
@@ -1252,6 +1323,9 @@
       window.__onJetCloudReady = () => doCloudSync(true);
 
       cloud.subscribe((st) => {
+        if (els.btnAccountMenu) {
+          els.btnAccountMenu.classList.toggle('signed-in', Boolean(st.user));
+        }
         if (st.isAndroidWebView && !st.hasNativeAuth && !st.user) {
           btnSignIn.classList.add('hidden');
           browserLink.classList.remove('hidden');

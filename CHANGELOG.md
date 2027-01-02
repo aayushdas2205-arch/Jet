@@ -4,6 +4,17 @@ All notable updates for **JET 3D — Endless Sky Runner** across web ([Play Onli
 
 ---
 
+## OTA `v1.6.0` (Build 7) — 2027-01-02
+*Web & Android OTA*
+
+### UI Reorganization
+- Moved **Leaderboard** and **Account Sync** out of **Hangar & Upgrades** into a separate **Ranks & Account** modal (`PILOT NETWORK`).
+- **Hangar & Upgrades** now focuses cleanly on 4 tabs: **Jet Models**, **Perks**, **Upgrades**, and **Missions**.
+- Added a dedicated **Ranks & Account** button on the Title screen plus a top-right **Account** icon button (with an emerald signed-in indicator dot) alongside the **Trophy** button.
+- Added backdrop-click and `Escape` key dismissal for both modals.
+
+---
+
 ## OTA `v1.5.1` (Build 6) — 2027-01-02
 *Commit [`628e927`](https://github.com/aayushdas2205-arch/Jet/commit/628e927) · Web & Android OTA*
 

@@ -1,19 +1,19 @@
 {
   "app": "JET 3D",
-  "build": 6,
-  "version": "1.5.1",
-  "updatedAt": "2027-01-02T04:14:39Z",
-  "notes": "Add clear cloud sync diagnostics and fix duplicate sync race",
+  "build": 7,
+  "version": "1.6.0",
+  "updatedAt": "2027-01-02T04:27:56Z",
+  "notes": "Move Leaderboard and Account Sync out of Hangar into separate Ranks & Account modal",
   "files": [
     {
       "path": "index.html",
-      "size": 22384,
-      "sha256": "47796f00fc7ca16a97a20451ac1b4009c2a24bf17f6dce20f1e3379b94de0ffe"
+      "size": 24831,
+      "sha256": "7b199af85390e1a885be9be070ff4d228b6c14853ffbc3cb376debb177afe1cb"
     },
     {
       "path": "css/style.css",
-      "size": 34573,
-      "sha256": "6bbc948a7a81200ca12b7dc3dce7577033a947554c0687cd4f9b683cad517744"
+      "size": 35613,
+      "sha256": "6f7171fe02e109d7e0a4af2e82d813271fe34dd8c1d4a77ece9e9a17a9b05dc3"
     },
     {
       "path": "js/audio.js",
@@ -42,8 +42,8 @@
     },
     {
       "path": "js/ui.js",
-      "size": 51810,
-      "sha256": "fab89a1657364798a0f42d3656bce8ae41f22bb669381d3f7f6d5be7c905cace"
+      "size": 54556,
+      "sha256": "61de155fe86019f9938c732efd38b80987dd023f236e4bb9d96aaec3ca6960dc"
     },
     {
       "path": "js/vendor/three.min.js",
