@@ -1,7 +1,9 @@
 package com.jet3d.game
 
 import android.annotation.SuppressLint
+import android.content.Intent
 import android.graphics.Color
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,19 +20,38 @@ import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.OnBackPressedCallback
 import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import androidx.credentials.ClearCredentialStateRequest
+import androidx.credentials.CredentialManager
+import androidx.credentials.CredentialManagerCallback
+import androidx.credentials.CustomCredential
+import androidx.credentials.GetCredentialRequest
+import androidx.credentials.GetCredentialResponse
+import androidx.credentials.exceptions.ClearCredentialException
+import androidx.credentials.exceptions.GetCredentialCancellationException
+import androidx.credentials.exceptions.GetCredentialException
+import androidx.credentials.exceptions.NoCredentialException
 import androidx.webkit.WebViewAssetLoader
+import com.google.android.libraries.identity.googleid.GetSignInWithGoogleOption
+import com.google.android.libraries.identity.googleid.GoogleIdTokenCredential
 import org.json.JSONObject
 import java.io.FileInputStream
 import java.io.IOException
 
 class MainActivity : AppCompatActivity() {
 
+    companion object {
+        private const val WEB_CLIENT_ID =
+            "344964970798-jhrdrcl7hor8ujdd1is37qj06it8083a.apps.googleusercontent.com"
+    }
+
     private var webView: WebView? = null
     private lateinit var otaUpdater: OtaUpdater
     private lateinit var assetLoader: WebViewAssetLoader
+    private lateinit var credentialManager: CredentialManager
     private val mainHandler = Handler(Looper.getMainLooper())
     private var updateReadyVersion: String? = null
 
@@ -41,6 +62,7 @@ class MainActivity : AppCompatActivity() {
         applyImmersiveMode()
 
         otaUpdater = OtaUpdater(this)
+        credentialManager = CredentialManager.create(this)
 
         val otaPathHandler = WebViewAssetLoader.PathHandler { rawPath ->
             val relPath = rawPath.trimStart('/').ifEmpty { "index.html" }
@@ -138,6 +160,107 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun emitAuthEvent(payload: JSONObject) {
+        mainHandler.post {
+            val json = payload.toString()
+            webView?.evaluateJavascript(
+                "window.onJetNativeAuthEvent && window.onJetNativeAuthEvent($json);",
+                null
+            )
+        }
+    }
+
+    private fun startNativeGoogleSignIn() {
+        val signInOption = GetSignInWithGoogleOption.Builder(WEB_CLIENT_ID)
+            .build()
+        val request = GetCredentialRequest.Builder()
+            .addCredentialOption(signInOption)
+            .build()
+
+        val executor = ContextCompat.getMainExecutor(this)
+        credentialManager.getCredentialAsync(
+            this,
+            request,
+            null,
+            executor,
+            object : CredentialManagerCallback<GetCredentialResponse, GetCredentialException> {
+                override fun onResult(result: GetCredentialResponse) {
+                    val credential = result.credential
+                    if (credential is CustomCredential &&
+                        credential.type == GoogleIdTokenCredential.TYPE_GOOGLE_ID_TOKEN_CREDENTIAL
+                    ) {
+                        try {
+                            val token = GoogleIdTokenCredential.createFrom(credential.data).idToken
+                            emitAuthEvent(JSONObject().apply {
+                                put("status", "ok")
+                                put("idToken", token)
+                            })
+                        } catch (e: Exception) {
+                            emitAuthEvent(JSONObject().apply {
+                                put("status", "error")
+                                put("message", e.message ?: "Failed to read Google ID token")
+                            })
+                        }
+                    } else {
+                        emitAuthEvent(JSONObject().apply {
+                            put("status", "error")
+                            put("message", "Unexpected credential type returned")
+                        })
+                    }
+                }
+
+                override fun onError(e: GetCredentialException) {
+                    val payload = JSONObject()
+                    when (e) {
+                        is GetCredentialCancellationException -> {
+                            payload.put("status", "cancelled")
+                        }
+                        is NoCredentialException -> {
+                            payload.put("status", "error")
+                            payload.put(
+                                "message",
+                                "No Google Account available or APK SHA-1 not yet registered in Firebase."
+                            )
+                        }
+                        else -> {
+                            payload.put("status", "error")
+                            payload.put("message", e.message ?: "Google Sign-In failed")
+                        }
+                    }
+                    emitAuthEvent(payload)
+                }
+            }
+        )
+    }
+
+    private fun clearNativeGoogleSignIn() {
+        val executor = ContextCompat.getMainExecutor(this)
+        credentialManager.clearCredentialStateAsync(
+            ClearCredentialStateRequest(),
+            null,
+            executor,
+            object : CredentialManagerCallback<Void?, ClearCredentialException> {
+                override fun onResult(result: Void?) {}
+                override fun onError(e: ClearCredentialException) {}
+            }
+        )
+    }
+
+    private inner class JetAuthBridge {
+        @JavascriptInterface
+        fun isAvailable(): Boolean = true
+
+        @JavascriptInterface
+        fun signIn() {
+            mainHandler.post { startNativeGoogleSignIn() }
+        }
+
+        @JavascriptInterface
+        fun signOut() {
+            mainHandler.post { clearNativeGoogleSignIn() }
+        }
+    }
+
     private inner class JetOtaBridge {
         @JavascriptInterface
         fun getVersion(): String = otaUpdater.getCurrentVersion()
@@ -177,6 +300,14 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun openExternalUrl(uri: Uri) {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, uri))
+        } catch (_: Exception) {
+            // No browser available
+        }
+    }
+
     @SuppressLint("SetJavaScriptEnabled")
     private fun createAndAttachWebView() {
         val wv = WebView(this).apply {
@@ -210,6 +341,7 @@ class MainActivity : AppCompatActivity() {
             }
 
             addJavascriptInterface(JetOtaBridge(), "JetOTA")
+            addJavascriptInterface(JetAuthBridge(), "JetAuth")
 
             webViewClient = object : WebViewClient() {
                 override fun shouldInterceptRequest(
@@ -223,7 +355,12 @@ class MainActivity : AppCompatActivity() {
                     view: WebView,
                     request: WebResourceRequest
                 ): Boolean {
-                    return request.url.host != "appassets.androidplatform.net"
+                    val uri = request.url
+                    if (uri.host == "appassets.androidplatform.net") return false
+                    if (uri.scheme == "https" || uri.scheme == "http") {
+                        openExternalUrl(uri)
+                    }
+                    return true
                 }
 
                 override fun onRenderProcessGone(

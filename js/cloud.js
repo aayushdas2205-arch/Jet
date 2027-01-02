@@ -8,6 +8,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithCredential,
   signOut,
   onAuthStateChanged,
 } from 'https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js';
@@ -62,10 +63,19 @@ function notify() {
   });
 }
 
+function hasNativeAuthBridge() {
+  try {
+    return Boolean(window.JetAuth && typeof window.JetAuth.isAvailable === 'function' && window.JetAuth.isAvailable());
+  } catch {
+    return false;
+  }
+}
+
 function getStatus() {
   return {
     available: Boolean(auth && db && !initError),
     isAndroidWebView: Boolean(window.JetOTA),
+    hasNativeAuth: hasNativeAuthBridge(),
     isEmbeddedFrame: (() => {
       try { return window.self !== window.top; } catch { return true; }
     })(),
@@ -264,8 +274,69 @@ function init() {
   }
 }
 
+let nativeAuthPending = null;
+
+window.onJetNativeAuthEvent = async (event) => {
+  const pending = nativeAuthPending;
+  nativeAuthPending = null;
+  if (!pending) return;
+
+  if (!event || event.status === 'cancelled') {
+    const err = new Error('Sign-in cancelled');
+    err.code = 'auth/native-cancelled';
+    pending.reject(err);
+    return;
+  }
+  if (event.status !== 'ok' || !event.idToken) {
+    const err = new Error(event.message || 'Native Google Sign-In failed');
+    err.code = 'auth/native-failed';
+    pending.reject(err);
+    return;
+  }
+
+  try {
+    const cred = GoogleAuthProvider.credential(event.idToken);
+    const res = await signInWithCredential(auth, cred);
+    currentUser = res.user;
+    notify();
+    pending.resolve(res.user);
+  } catch (err) {
+    const wrapped = new Error(err?.message || 'Firebase credential sign-in failed');
+    wrapped.code = 'auth/native-failed';
+    pending.reject(wrapped);
+  }
+};
+
+function signInNative() {
+  if (nativeAuthPending) {
+    return Promise.reject(Object.assign(new Error('Sign-in already in progress'), { code: 'auth/native-cancelled' }));
+  }
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      if (nativeAuthPending) {
+        nativeAuthPending = null;
+        reject(Object.assign(new Error('Google Sign-In timed out'), { code: 'auth/native-failed' }));
+      }
+    }, 60000);
+    nativeAuthPending = {
+      resolve: (user) => { clearTimeout(timer); resolve(user); },
+      reject: (err) => { clearTimeout(timer); reject(err); },
+    };
+    try {
+      window.JetAuth.signIn();
+    } catch (err) {
+      clearTimeout(timer);
+      nativeAuthPending = null;
+      reject(Object.assign(new Error(err?.message || 'Native auth bridge error'), { code: 'auth/native-failed' }));
+    }
+  });
+}
+
 async function signInGoogle() {
   if (!auth) throw new Error('Cloud sync unavailable offline.');
+  if (hasNativeAuthBridge()) {
+    return signInNative();
+  }
   // Normalize 127.0.0.1 to localhost per Firebase Auth redirect requirements
   if (window.location.hostname === '127.0.0.1') {
     const next = new URL(window.location.href);
@@ -284,6 +355,9 @@ async function signOutGoogle() {
   if (!auth) return;
   clearTimeout(pushTimer);
   await signOut(auth);
+  if (hasNativeAuthBridge() && typeof window.JetAuth.signOut === 'function') {
+    try { window.JetAuth.signOut(); } catch { /* ignore native signOut errors */ }
+  }
   currentUser = null;
   notify();
 }

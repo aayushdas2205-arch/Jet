@@ -1224,6 +1224,9 @@
         const res = await window.JetCloud.pullAndMerge(save.data);
         if (res.synced) {
           applyMerged(res.merged, res.hadRemote ? 'Cloud save synced!' : 'Cloud backup created!');
+          if ((res.merged.bestScore || 0) > 0 && typeof window.JetCloud.submitScore === 'function') {
+            window.JetCloud.submitScore(res.merged, null).catch(() => {});
+          }
           if ($('tabRanks').classList.contains('active')) {
             loadLeaderboard(activeRankMode);
           }
@@ -1237,10 +1240,10 @@
       window.__onJetCloudReady = () => doCloudSync(true);
 
       cloud.subscribe((st) => {
-        if (st.isAndroidWebView) {
+        if (st.isAndroidWebView && !st.hasNativeAuth && !st.user) {
           btnSignIn.classList.add('hidden');
           browserLink.classList.remove('hidden');
-          statusText.textContent = 'Google Sign-In runs in your browser (Android blocks OAuth popups inside WebView). Use Copy/Import Save Code below to sync directly into the APK!';
+          statusText.textContent = 'Viewing live leaderboards works automatically! To sign in natively and auto-post APK runs without Save Codes, install the v1.2 APK update from GitHub Releases.';
           return;
         }
         if (st.user) {
@@ -1248,18 +1251,22 @@
           browserLink.classList.add('hidden');
           btnSync.classList.remove('hidden');
           btnSignOut.classList.remove('hidden');
-          statusText.textContent = `Signed in as ${st.user.email || st.user.displayName}. Progress auto-syncs after every flight & unlock.`;
+          statusText.textContent = `Signed in as ${st.user.email || st.user.displayName}. Progress & leaderboards auto-sync after every flight!`;
           setNote('');
         } else {
           btnSync.classList.add('hidden');
           btnSignOut.classList.add('hidden');
           btnSignIn.classList.remove('hidden');
-          browserLink.classList.toggle('hidden', !st.isEmbeddedFrame);
+          browserLink.classList.toggle('hidden', !st.isEmbeddedFrame || st.hasNativeAuth);
           statusText.textContent = st.available
-            ? 'Sign in with Google to back up and smart-merge your progress across browsers & devices.'
+            ? (st.hasNativeAuth
+                ? 'Sign in with Google directly on your phone to auto-sync progress, post leaderboard runs, and claim weekly rewards!'
+                : 'Sign in with Google to back up and smart-merge your progress across browsers & devices.')
             : 'Cloud sync unavailable right now (offline). You can still use Save Code transfer below.';
-          if (st.isEmbeddedFrame) {
+          if (st.isEmbeddedFrame && !st.hasNativeAuth) {
             setNote('Embedded preview detected — if popup sign-in is blocked, use "Open in Browser to Sign In".');
+          } else {
+            setNote('');
           }
         }
       });
@@ -1273,6 +1280,15 @@
           }
         } catch (err) {
           const code = err?.code || '';
+          const msg = err?.message || '';
+          if (code === 'auth/native-cancelled') {
+            return;
+          }
+          if (code === 'auth/native-failed') {
+            setNote(msg || 'Native Google Sign-In failed. Check connection and SHA-1 registration in Firebase.');
+            showToast('Sign-in failed', 'gold');
+            return;
+          }
           if (
             code === 'auth/popup-blocked' ||
             code === 'auth/popup-closed-by-user' ||

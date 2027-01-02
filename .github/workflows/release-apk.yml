@@ -7,9 +7,9 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag (e.g. v1.0)"
+        description: "Release tag (e.g. v1.2)"
         required: true
-        default: "v1.0"
+        default: "v1.2"
 
 permissions:
   contents: write
@@ -36,6 +36,15 @@ jobs:
         with:
           gradle-version: "8.8"
 
+      - name: Decode persistent signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.ANDROID_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > "$RUNNER_TEMP/jet3d-release.jks"
+            echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/jet3d-release.jks" >> "$GITHUB_ENV"
+          fi
+
       - name: Sync JET 3D web assets into Android APK
         run: |
           rm -rf android/app/src/main/assets/www
@@ -45,12 +54,20 @@ jobs:
           if [ -f ota-manifest.json ]; then cp ota-manifest.json android/app/src/main/assets/www/; fi
           ls -la android/app/src/main/assets/www
 
-      - name: Build JET-3D.apk
+      - name: Build signed JET-3D.apk
         working-directory: android
+        env:
+          ANDROID_KEYSTORE_PASS: ${{ secrets.ANDROID_KEYSTORE_PASS }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
-          gradle assembleDebug --no-daemon
-          cp app/build/outputs/apk/debug/app-debug.apk ../JET-3D.apk
+          gradle assembleRelease --no-daemon
+          cp app/build/outputs/apk/release/app-release.apk ../JET-3D.apk
           ls -lh ../JET-3D.apk
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --print-certs ../JET-3D.apk | grep -E "SHA-1|SHA-256"
+
+      - name: Clean up keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/jet3d-release.jks"
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2

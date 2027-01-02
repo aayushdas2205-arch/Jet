@@ -1,9 +1,9 @@
 {
   "app": "JET 3D",
-  "build": 4,
-  "version": "1.4.0",
-  "updatedAt": "2027-01-02T01:54:46Z",
-  "notes": "12 jets, 12 biomes, landmark arches, crosswinds, sweeper hazard, 8 perks, global & weekly leaderboards",
+  "build": 5,
+  "version": "1.5.0",
+  "updatedAt": "2027-01-02T02:09:29Z",
+  "notes": "Native Android Google Sign-In support for automatic cloud save & leaderboard sync (APK v1.2+)",
   "files": [
     {
       "path": "index.html",
@@ -22,8 +22,8 @@
     },
     {
       "path": "js/cloud.js",
-      "size": 18869,
-      "sha256": "dbd25784c7b8ebb2a70957415f5a0dec6e4ad753113e447ab7ce7e5d6a4a9a84"
+      "size": 21152,
+      "sha256": "a5bb5cb05a297d9cc67f467e973f4e2b2be85bdd3f5f5c4b7ea83a716e6c01ae"
     },
     {
       "path": "js/data.js",
@@ -42,8 +42,8 @@
     },
     {
       "path": "js/ui.js",
-      "size": 50334,
-      "sha256": "d10860030d7f0cec09725f0e4bce5d10c13d8ab2f8608e4e7a1e97ecdf78091e"
+      "size": 51199,
+      "sha256": "f1aeb9835d65cab23845cce6d3aa01788194b995768391f5dac6c57707f9f98e"
     },
     {
       "path": "js/vendor/three.min.js",
