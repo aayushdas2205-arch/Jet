@@ -1218,12 +1218,20 @@
       }
     });
 
+    let syncInFlight = false;
+
     async function doCloudSync(silent = false) {
-      if (!window.JetCloud) return;
+      if (!window.JetCloud || syncInFlight) return;
+      syncInFlight = true;
       try {
         const res = await window.JetCloud.pullAndMerge(save.data);
         if (res.synced) {
           applyMerged(res.merged, res.hadRemote ? 'Cloud save synced!' : 'Cloud backup created!');
+          if (!res.hadRemote) {
+            setNote('Signed in, but no cloud backup was found yet for this Google account. Open the web game, sign in under Cloud & Save with the same Google account, then tap Sync Now on both.');
+          } else {
+            setNote('');
+          }
           if ((res.merged.bestScore || 0) > 0 && typeof window.JetCloud.submitScore === 'function') {
             window.JetCloud.submitScore(res.merged, null).catch(() => {});
           }
@@ -1232,7 +1240,11 @@
           }
         }
       } catch (err) {
-        if (!silent) showToast('Cloud sync failed — check connection', 'gold');
+        const detail = String(err?.message || '').slice(0, 140);
+        setNote(`Sync error: ${detail || 'check internet connection'}`);
+        if (!silent) showToast('Cloud sync failed — see note below', 'gold');
+      } finally {
+        syncInFlight = false;
       }
     }
 
@@ -1252,7 +1264,6 @@
           btnSync.classList.remove('hidden');
           btnSignOut.classList.remove('hidden');
           statusText.textContent = `Signed in as ${st.user.email || st.user.displayName}. Progress & leaderboards auto-sync after every flight!`;
-          setNote('');
         } else {
           btnSync.classList.add('hidden');
           btnSignOut.classList.add('hidden');
@@ -1265,14 +1276,13 @@
             : 'Cloud sync unavailable right now (offline). You can still use Save Code transfer below.';
           if (st.isEmbeddedFrame && !st.hasNativeAuth) {
             setNote('Embedded preview detected — if popup sign-in is blocked, use "Open in Browser to Sign In".');
-          } else {
-            setNote('');
           }
         }
       });
 
       btnSignIn.addEventListener('click', async () => {
         window.soundEngine.click();
+        setNote('');
         try {
           const user = await cloud.signInGoogle();
           if (user) {
@@ -1285,8 +1295,8 @@
             return;
           }
           if (code === 'auth/native-failed') {
-            setNote(msg || 'Native Google Sign-In failed. Check connection and SHA-1 registration in Firebase.');
-            showToast('Sign-in failed', 'gold');
+            setNote(msg || 'Native Google Sign-In failed. Add the APK SHA-1 & SHA-256 fingerprints in Firebase Console and try again.');
+            showToast('Sign-in failed — see note below', 'gold');
             return;
           }
           if (
@@ -1298,6 +1308,7 @@
             browserLink.classList.remove('hidden');
             setNote('Sign-in popup could not complete here. Tap "Open in Browser to Sign In" to continue.');
           } else {
+            setNote(msg || 'Sign-in failed — try again in browser.');
             showToast('Sign-in failed — try again in browser', 'gold');
           }
         }

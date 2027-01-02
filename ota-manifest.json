@@ -1,9 +1,9 @@
 {
   "app": "JET 3D",
-  "build": 5,
-  "version": "1.5.0",
-  "updatedAt": "2027-01-02T02:09:29Z",
-  "notes": "Native Android Google Sign-In support for automatic cloud save & leaderboard sync (APK v1.2+)",
+  "build": 6,
+  "version": "1.5.1",
+  "updatedAt": "2027-01-02T04:14:39Z",
+  "notes": "Add clear cloud sync diagnostics and fix duplicate sync race",
   "files": [
     {
       "path": "index.html",
@@ -42,8 +42,8 @@
     },
     {
       "path": "js/ui.js",
-      "size": 51199,
-      "sha256": "f1aeb9835d65cab23845cce6d3aa01788194b995768391f5dac6c57707f9f98e"
+      "size": 51810,
+      "sha256": "fab89a1657364798a0f42d3656bce8ae41f22bb669381d3f7f6d5be7c905cace"
     },
     {
       "path": "js/vendor/three.min.js",
