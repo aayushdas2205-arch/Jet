@@ -1,9 +1,9 @@
 {
   "app": "JET 3D",
-  "build": 7,
-  "version": "1.6.0",
-  "updatedAt": "2027-01-02T04:27:56Z",
-  "notes": "Move Leaderboard and Account Sync out of Hangar into separate Ranks & Account modal",
+  "build": 8,
+  "version": "1.6.1",
+  "updatedAt": "2027-01-02T04:41:16Z",
+  "notes": "Major performance pass: pause 3D behind modals, remove blur layers, InstancedMesh trails/particles, lazy Hangar previews, debounced saves, cached audio noise",
   "files": [
     {
       "path": "index.html",
@@ -12,13 +12,13 @@
     },
     {
       "path": "css/style.css",
-      "size": 35613,
-      "sha256": "6f7171fe02e109d7e0a4af2e82d813271fe34dd8c1d4a77ece9e9a17a9b05dc3"
+      "size": 35276,
+      "sha256": "38fd00dd79b9963e36655ff1459aabff0989c16db9aa1bfa95e79c9b4888d9a3"
     },
     {
       "path": "js/audio.js",
-      "size": 4987,
-      "sha256": "f6c5da8b3cc93093f3659d48aa9088f676e33b707e701385fb0e98a8deda30f5"
+      "size": 5171,
+      "sha256": "f307aa4fd68f9c9024e54715e6382a971ee7b3361c6eabd0c82dcba03337e9db"
     },
     {
       "path": "js/cloud.js",
@@ -27,13 +27,13 @@
     },
     {
       "path": "js/data.js",
-      "size": 33834,
-      "sha256": "795437c019b562f76a6fbffe9a370c83dc9c586c0e32e8d4ec2d3ec7fcefb817"
+      "size": 34477,
+      "sha256": "a3e01883b73de68557cb7180507a00ebef160d75466a9bf226d260abca059c40"
     },
     {
       "path": "js/game.js",
-      "size": 81890,
-      "sha256": "0271ad4ff152670c2a6cab918091584e035ffa7602b9130b602980aac95ee22c"
+      "size": 87229,
+      "sha256": "13e1810addeb97280fb01d5bebf08859aa72e998f6a412303f5019a3d45f9298"
     },
     {
       "path": "js/models3d.js",
@@ -42,8 +42,8 @@
     },
     {
       "path": "js/ui.js",
-      "size": 54556,
-      "sha256": "61de155fe86019f9938c732efd38b80987dd023f236e4bb9d96aaec3ca6960dc"
+      "size": 56696,
+      "sha256": "a3108fe776c22c0b5efa7885856f7dfc411018e26ea31e537910d1c818be0ec9"
     },
     {
       "path": "js/vendor/three.min.js",

@@ -355,6 +355,9 @@
   // ==================== Hangar & Previews ====================
 
   let previewRaf = null;
+  let previewObserver = null;
+  let previewScrollPauseUntil = 0;
+  let previewScrollBound = false;
   const previewCanvases = [];
   let previewRenderer = null;
   let previewScene = null;
@@ -363,10 +366,10 @@
 
   function ensurePreviewRenderer() {
     if (previewRenderer) return;
-    const w = 280;
-    const h = 112;
+    const w = 224;
+    const h = 88;
     try {
-      previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, stencil: false });
+      previewRenderer = new THREE.WebGLRenderer({ alpha: true, antialias: false, stencil: false });
     } catch {
       return;
     }
@@ -376,17 +379,28 @@
     previewRenderer.outputColorSpace = THREE.SRGBColorSpace;
 
     previewScene = new THREE.Scene();
-    previewScene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 1.3));
-    const key = new THREE.DirectionalLight(0xfff7ed, 1.6);
+    previewScene.add(new THREE.HemisphereLight(0xe0f2fe, 0x0f172a, 1.35));
+    const key = new THREE.DirectionalLight(0xfff7ed, 1.55);
     key.position.set(8, 12, 10);
     previewScene.add(key);
-    const rim = new THREE.DirectionalLight(0x38bdf8, 0.9);
+    const rim = new THREE.DirectionalLight(0x38bdf8, 0.85);
     rim.position.set(-8, 4, -8);
     previewScene.add(rim);
 
     previewCamera = new THREE.PerspectiveCamera(42, w / h, 0.1, 40);
     previewCamera.position.set(0, 2.35, 6.2);
     previewCamera.lookAt(0, 0, 0);
+  }
+
+  function stopPreviewLoop() {
+    if (previewRaf) {
+      cancelAnimationFrame(previewRaf);
+      previewRaf = null;
+    }
+    if (previewObserver) {
+      previewObserver.disconnect();
+      previewObserver = null;
+    }
   }
 
   function openHangar(initialTab = 'jets') {
@@ -398,10 +412,10 @@
         resetTimerId = null;
       }
     }
+    game.setSuspended?.(true);
     els.hangarOverlay.classList.remove('hidden');
-    switchTab(initialTab);
     renderHangar();
-    startPreviewLoop();
+    switchTab(initialTab);
   }
 
   let activeRankMode = 'global';
@@ -424,11 +438,10 @@
   function closeHangar() {
     window.soundEngine.click();
     els.hangarOverlay.classList.add('hidden');
-    if (previewRaf) {
-      cancelAnimationFrame(previewRaf);
-      previewRaf = null;
-    }
+    stopPreviewLoop();
+    game.invalidateStats?.();
     game.refreshJetModel?.();
+    game.setSuspended?.(false);
     refreshMenu();
   }
 
@@ -436,11 +449,9 @@
     window.soundEngine.click();
     if (!els.hangarOverlay.classList.contains('hidden')) {
       els.hangarOverlay.classList.add('hidden');
-      if (previewRaf) {
-        cancelAnimationFrame(previewRaf);
-        previewRaf = null;
-      }
+      stopPreviewLoop();
     }
+    game.setSuspended?.(true);
     els.socialOverlay.classList.remove('hidden');
     els.socialCredits.textContent = formatNum(save.data.credits);
     switchSocialTab(initialTab);
@@ -453,6 +464,7 @@
       clearInterval(resetTimerId);
       resetTimerId = null;
     }
+    game.setSuspended?.(false);
     refreshMenu();
   }
 
@@ -466,6 +478,12 @@
     $('tabPerks').classList.toggle('active', tab === 'perks');
     $('tabUpgrades').classList.toggle('active', tab === 'upgrades');
     $('tabMissions').classList.toggle('active', tab === 'missions');
+
+    if (tab === 'jets' && !els.hangarOverlay.classList.contains('hidden')) {
+      startPreviewLoop();
+    } else {
+      stopPreviewLoop();
+    }
   }
 
   function switchSocialTab(tab) {
@@ -489,9 +507,14 @@
     }
   }
 
+  function syncCreditsHeader() {
+    const formatted = formatNum(save.data.credits);
+    els.hangarCredits.textContent = formatted;
+    if (els.socialCredits) els.socialCredits.textContent = formatted;
+  }
+
   function renderHangar() {
-    els.hangarCredits.textContent = formatNum(save.data.credits);
-    if (els.socialCredits) els.socialCredits.textContent = formatNum(save.data.credits);
+    syncCreditsHeader();
     renderJetGrid();
     renderPerkGrid();
     renderUpgradeGrid();
@@ -516,9 +539,9 @@
 
       const canvas = document.createElement('canvas');
       canvas.className = 'jet-preview';
-      canvas.width = 280;
-      canvas.height = 112;
-      previewCanvases.push({ canvas, jet });
+      canvas.width = 224;
+      canvas.height = 88;
+      previewCanvases.push({ canvas, jet, visible: true, ctx: null });
 
       let btnClass = 'buy';
       let btnLabel = `Unlock · ${formatNum(jet.cost)} cr`;
@@ -562,6 +585,7 @@
         if (unlocked) {
           save.data.equippedJet = jet.id;
           save.save();
+          game.invalidateStats?.();
           game.refreshJetModel?.();
           window.soundEngine.click();
           showToast(`${jet.name} equipped`, 'cyan');
@@ -570,11 +594,14 @@
           save.data.unlockedJets.push(jet.id);
           save.data.equippedJet = jet.id;
           save.save();
+          game.invalidateStats?.();
           game.refreshJetModel?.();
           window.soundEngine.unlockJet();
           showToast(`Unlocked ${jet.name}!`, 'gold');
         }
-        renderHangar();
+        syncCreditsHeader();
+        renderJetGrid();
+        startPreviewLoop();
         refreshMenu();
       });
 
@@ -587,43 +614,80 @@
 
   let lastPreviewDraw = 0;
 
-  function startPreviewLoop() {
-    if (previewRaf) cancelAnimationFrame(previewRaf);
-    ensurePreviewRenderer();
-
-    for (const item of previewCanvases) {
-      if (!item.ctx) item.ctx = item.canvas.getContext('2d');
-      if (!previewMeshes.has(item.jet.id)) {
-        const obj = window.JET_3D.createJetMesh(item.jet, { shielded: item.jet.perks.startShield > 0 });
-        obj.group.visible = false;
-        previewScene.add(obj.group);
-        previewMeshes.set(item.jet.id, obj);
-      }
+  function ensurePreviewMesh(jet) {
+    let obj = previewMeshes.get(jet.id);
+    if (!obj) {
+      obj = window.JET_3D.createJetMesh(jet, { shielded: jet.perks.startShield > 0 });
+      obj.group.visible = false;
+      previewScene.add(obj.group);
+      previewMeshes.set(jet.id, obj);
     }
+    return obj;
+  }
+
+  function startPreviewLoop() {
+    stopPreviewLoop();
+    ensurePreviewRenderer();
+    if (!previewRenderer) return;
 
     const modalEl = els.hangarOverlay.querySelector('.modal-card');
+    if (modalEl && !previewScrollBound) {
+      previewScrollBound = true;
+      modalEl.addEventListener('scroll', () => {
+        previewScrollPauseUntil = performance.now() + 120;
+      }, { passive: true });
+    }
+
+    // Track visible cards with IntersectionObserver (zero per-frame layout thrash!)
+    if (typeof IntersectionObserver !== 'undefined' && modalEl) {
+      const byCanvas = new Map();
+      previewCanvases.forEach((item) => {
+        item.visible = false;
+        if (!item.ctx) item.ctx = item.canvas.getContext('2d');
+        byCanvas.set(item.canvas, item);
+      });
+      previewObserver = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          const item = byCanvas.get(entry.target);
+          if (item) item.visible = entry.isIntersecting;
+        }
+      }, { root: modalEl, rootMargin: '60px 0px' });
+      for (const item of previewCanvases) {
+        previewObserver.observe(item.canvas);
+      }
+    } else {
+      previewCanvases.forEach((item) => {
+        item.visible = true;
+        if (!item.ctx) item.ctx = item.canvas.getContext('2d');
+      });
+    }
+
+    // Paint an immediate crisp frame on open so cards never start blank.
+    lastPreviewDraw = 0;
     const draw = (now) => {
       if (els.hangarOverlay.classList.contains('hidden')) return;
       previewRaf = requestAnimationFrame(draw);
       if (document.hidden || !previewRenderer || previewRenderer.getContext().isContextLost()) return;
-      if (now - lastPreviewDraw < 33) return;
       if (!$('tabJets').classList.contains('active')) return;
+      if (now < previewScrollPauseUntil) return;
+      if (now - lastPreviewDraw < 50) return; // ~20 FPS smooth preview loop
       lastPreviewDraw = now;
 
       const t = now / 1000;
-      const mRect = modalEl ? modalEl.getBoundingClientRect() : null;
+      let builtThisFrame = 0;
       for (let i = 0; i < previewCanvases.length; i++) {
         const item = previewCanvases[i];
-        if (mRect) {
-          const r = item.canvas.getBoundingClientRect();
-          if (r.bottom < mRect.top - 40 || r.top > mRect.bottom + 40) continue;
+        if (!item.visible || !item.ctx) continue;
+        // Lazily compile at most 2 new 3D jet geometries per frame to prevent open spikes
+        if (!previewMeshes.has(item.jet.id)) {
+          if (builtThisFrame >= 2) continue;
+          builtThisFrame += 1;
         }
-        const obj = previewMeshes.get(item.jet.id);
-        if (!obj || !item.ctx) continue;
+        const obj = ensurePreviewMesh(item.jet);
         obj.group.visible = true;
         obj.group.position.set(0, Math.sin(t * 2 + i) * 0.14, 0);
         obj.group.rotation.order = 'YXZ';
-        obj.group.rotation.set(0.14, t * 0.72 + i * 0.9, Math.sin(t * 1.3 + i) * 0.08);
+        obj.group.rotation.set(0.14, t * 0.68 + i * 0.9, Math.sin(t * 1.3 + i) * 0.08);
         obj.update(t, false, item.jet.perks.startShield > 0);
         previewRenderer.clear();
         previewRenderer.render(previewScene, previewCamera);
@@ -631,6 +695,7 @@
 
         item.ctx.clearRect(0, 0, item.canvas.width, item.canvas.height);
         item.ctx.drawImage(previewRenderer.domElement, 0, 0, item.canvas.width, item.canvas.height);
+        item.drawnOnce = true;
       }
     };
     previewRaf = requestAnimationFrame(draw);
@@ -700,7 +765,10 @@
           window.soundEngine.unlockJet();
           showToast(`Unlocked ${p.name}!`, 'gold');
         }
-        renderHangar();
+        save.save();
+        game.invalidateStats?.();
+        syncCreditsHeader();
+        renderPerkGrid();
         refreshMenu();
       });
 
@@ -876,9 +944,11 @@
         save.data.credits -= cost;
         save.data.upgrades[u.id] = lvl + 1;
         save.save();
+        game.invalidateStats?.();
         window.soundEngine.powerup();
         showToast(`${u.name} → LV ${lvl + 1}`, 'emerald');
-        renderHangar();
+        syncCreditsHeader();
+        renderUpgradeGrid();
         refreshMenu();
       });
       card.appendChild(btn);

@@ -22,6 +22,14 @@ class SoundEngine {
       this.master = this.ctx.createGain();
       this.master.gain.value = 0.24;
       this.master.connect(this.ctx.destination);
+      // Pre-generate one reusable white-noise buffer to eliminate GC spikes on explosions/hits.
+      const len = this.ctx.sampleRate;
+      const buf = this.ctx.createBuffer(1, len, this.ctx.sampleRate);
+      const ch = buf.getChannelData(0);
+      for (let i = 0; i < len; i++) {
+        ch[i] = Math.random() * 2 - 1;
+      }
+      this.noiseBuffer = buf;
     }
     if (this.ctx.state === 'suspended') {
       this.ctx.resume().catch(() => {});
@@ -48,29 +56,25 @@ class SoundEngine {
   }
 
   playNoise(duration = 0.25, filterFreq = 900, volume = 0.28) {
-    if (!this.enabled || !this.ctx || !this.master) return;
-    const bufferSize = Math.floor(this.ctx.sampleRate * duration);
-    const buffer = this.ctx.createBuffer(1, bufferSize, this.ctx.sampleRate);
-    const data = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      data[i] = Math.random() * 2 - 1;
-    }
+    if (!this.enabled || !this.ctx || !this.master || !this.noiseBuffer) return;
     const source = this.ctx.createBufferSource();
-    source.buffer = buffer;
+    source.buffer = this.noiseBuffer;
 
+    const now = this.ctx.currentTime;
     const filter = this.ctx.createBiquadFilter();
     filter.type = 'lowpass';
-    filter.frequency.setValueAtTime(filterFreq, this.ctx.currentTime);
-    filter.frequency.exponentialRampToValueAtTime(140, this.ctx.currentTime + duration);
+    filter.frequency.setValueAtTime(filterFreq, now);
+    filter.frequency.exponentialRampToValueAtTime(140, now + duration);
 
     const gain = this.ctx.createGain();
-    gain.gain.setValueAtTime(volume, this.ctx.currentTime);
-    gain.gain.exponentialRampToValueAtTime(0.0001, this.ctx.currentTime + duration);
+    gain.gain.setValueAtTime(volume, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     source.connect(filter);
     filter.connect(gain);
     gain.connect(this.master);
-    source.start();
+    const maxOffset = Math.max(0, 1.0 - duration - 0.05);
+    source.start(now, Math.random() * maxOffset, duration);
   }
 
   click() {

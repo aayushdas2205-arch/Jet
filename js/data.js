@@ -856,7 +856,29 @@
       }
     }
 
+    saveDeferred(delayMs = 1800) {
+      this._dirty = true;
+      if (this._saveTimer) return;
+      this._saveTimer = setTimeout(() => {
+        this._saveTimer = null;
+        if (this._dirty) this.save();
+      }, delayMs);
+    }
+
+    flushSave() {
+      if (this._saveTimer) {
+        clearTimeout(this._saveTimer);
+        this._saveTimer = null;
+      }
+      if (this._dirty) this.save();
+    }
+
     save() {
+      this._dirty = false;
+      if (this._saveTimer) {
+        clearTimeout(this._saveTimer);
+        this._saveTimer = null;
+      }
       try {
         localStorage.setItem(STORAGE_KEY, JSON.stringify(this.data));
       } catch {
@@ -884,8 +906,10 @@
       }
       if (bonusCredits > 0) {
         this.data.credits += bonusCredits;
+        this.save();
+      } else {
+        this.saveDeferred();
       }
-      this.save();
       return { levelsGained, bonusCredits, level: this.data.level };
     }
 
@@ -907,7 +931,8 @@
           this.data.missions[idx] = createMission(m.tier + 1, idx);
         }
       });
-      this.save();
+      if (completed.length > 0) this.save();
+      else this.saveDeferred();
       return completed;
     }
   }

@@ -4,6 +4,18 @@ All notable updates for **JET 3D — Endless Sky Runner** across web ([Play Onli
 
 ---
 
+## OTA `v1.6.1` (Build 8) — 2027-01-02
+*Web & Android OTA*
+
+### Performance Optimizations
+- **Hangar & Modal Responsiveness:** Paused the background 3D flight loop while **Hangar & Upgrades** or **Ranks & Account** is open, removed all 16 GPU-heavy `backdrop-filter: blur(...)` layers over the live WebGL canvas, and added CSS `contain: layout paint style` on card lists.
+- **Lazy 3D Jet Previews:** Switched Hangar jet preview rendering to `224×88` (`antialias: false`), lazy compilation (max 2 new jet meshes per frame), `IntersectionObserver` visibility tracking (eliminating per-frame layout reads), scroll-pause debouncing, and a ~20 FPS cap.
+- **Targeted Tab Re-renders:** Upgrading a stat, equipping a perk, or selecting a jet now updates only that tab instead of rebuilding all 12 3D preview canvases.
+- **Chase-Scene Frame Pacing:** Converted contrails (56) and particle bursts (72) from 128 individual draw calls (with 72 materials) into **2 `InstancedMesh` draw calls**, pooled missile telegraph lines, cached per-frame upgrade multipliers, slowed sky gradient uploads during biome blends, and tuned adaptive DPR scaling to respond earlier (`>24ms`, floor `0.85`).
+- **Zero-Hitch Saves & Audio:** Debounced continuous `localStorage` writes during active flight (`saveDeferred()` with flushes on pause, checkpoint, game over, and tab hide/pagehide) and reused a single pre-generated white-noise `AudioBuffer` for explosions, boosts, hits, and near-misses.
+
+---
+
 ## OTA `v1.6.0` (Build 7) — 2027-01-02
 *Web & Android OTA*
 

@@ -13,7 +13,6 @@
     createCollectibleMesh,
     createCheckpointPortal,
     createCorridorArch,
-    disposeObject,
   } = window.JET_3D;
 
   function clamp(v, min, max) {
@@ -73,6 +72,8 @@
       this.rafId = null;
       this.contextLost = false;
       this.hidden = document.hidden;
+      this.suspended = false;
+      this._forceRender = true;
       this.hudAccum = 0;
       this.resizeTimer = null;
       this.lastFov = 62;
@@ -147,6 +148,17 @@
       this.particlePool = [];
       this.trailPool = [];
       this.bulletPool = [];
+      this.telegraphPool = [];
+      this.trailMesh = null;
+      this.particleMesh = null;
+      this.trailNormalColor = new THREE.Color(0x38bdf8);
+      this.trailBoostColor = new THREE.Color(0xfbbf24);
+      this._burstColor = new THREE.Color(0xffffff);
+      this._tmpObj = new THREE.Object3D();
+      this._zeroMatrix = new THREE.Matrix4().makeScale(0, 0, 0);
+      this._trailDirty = false;
+      this._particleDirty = false;
+      this._cachedMults = null;
       this.trailCursor = 0;
       this.particleCursor = 0;
       this.bulletCursor = 0;
@@ -384,24 +396,51 @@
     }
 
     initPools() {
-      // Zero-allocation reusable contrail pool (1 geometry, 1 material)
+      // Zero-allocation InstancedMesh contrail pool (1 geometry, 1 material, 1 draw call)
+      const trailCount = 56;
       const trailGeo = new THREE.BoxGeometry(0.12, 0.12, 0.7);
-      this.trailNormalMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.55 });
-      this.trailBoostMat = new THREE.MeshBasicMaterial({ color: 0xfbbf24, transparent: true, opacity: 0.75 });
-      for (let i = 0; i < 56; i++) {
-        const mesh = new THREE.Mesh(trailGeo, this.trailNormalMat);
-        mesh.visible = false;
-        this.scene.add(mesh);
-        this.trailPool.push({ mesh, life: 0, active: false });
+      const trailMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.62 });
+      this.trailMesh = new THREE.InstancedMesh(trailGeo, trailMat, trailCount);
+      this.trailMesh.frustumCulled = false;
+      this.trailMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.trailMesh.visible = false;
+      for (let i = 0; i < trailCount; i++) {
+        this.trailMesh.setMatrixAt(i, this._zeroMatrix);
+        this.trailMesh.setColorAt(i, this.trailNormalColor);
+        this.trailPool.push({ x: 0, y: 0, z: 0, life: 0, active: false });
       }
+      this.trailMesh.instanceMatrix.needsUpdate = true;
+      if (this.trailMesh.instanceColor) this.trailMesh.instanceColor.needsUpdate = true;
+      this.scene.add(this.trailMesh);
 
-      // Zero-allocation reusable particle burst pool (1 geometry, recycled meshes)
+      // Zero-allocation InstancedMesh particle burst pool (1 geometry, 1 material, 1 draw call)
+      const partCount = 72;
       const partGeo = new THREE.OctahedronGeometry(0.28, 0);
-      for (let i = 0; i < 72; i++) {
-        const mesh = new THREE.Mesh(partGeo, new THREE.MeshBasicMaterial({ color: 0xffffff }));
-        mesh.visible = false;
-        this.scene.add(mesh);
-        this.particlePool.push({ mesh, vx: 0, vy: 0, vz: 0, life: 0, active: false });
+      const partMat = new THREE.MeshBasicMaterial({ color: 0xffffff });
+      this.particleMesh = new THREE.InstancedMesh(partGeo, partMat, partCount);
+      this.particleMesh.frustumCulled = false;
+      this.particleMesh.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+      this.particleMesh.visible = false;
+      for (let i = 0; i < partCount; i++) {
+        this.particleMesh.setMatrixAt(i, this._zeroMatrix);
+        this.particleMesh.setColorAt(i, this._burstColor);
+        this.particlePool.push({ x: 0, y: 0, z: 0, rx: 0, vx: 0, vy: 0, vz: 0, life: 0, active: false });
+      }
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+      this.scene.add(this.particleMesh);
+
+      // Reusable missile telegraph warning lines (shared geometry & material)
+      this.telegraphGeo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 8),
+        new THREE.Vector3(0, 0, -165),
+      ]);
+      this.telegraphMat = new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.85 });
+      for (let i = 0; i < 4; i++) {
+        const line = new THREE.Line(this.telegraphGeo, this.telegraphMat);
+        line.visible = false;
+        this.scene.add(line);
+        this.telegraphPool.push(line);
       }
 
       // Zero-allocation reusable twin-plasma cannon projectile pool
@@ -428,6 +467,23 @@
         this.scene.add(group);
         this.bulletPool.push({ mesh: group, x: 0, y: 0, z: 0, prevZ: 0, vz: 115, life: 0, active: false });
       }
+    }
+
+    acquireTelegraph(x, y) {
+      let line = this.telegraphPool.pop();
+      if (!line) {
+        line = new THREE.Line(this.telegraphGeo, this.telegraphMat);
+        this.scene.add(line);
+      }
+      line.position.set(x, y, 0);
+      line.visible = true;
+      return line;
+    }
+
+    releaseTelegraph(line) {
+      if (!line) return;
+      line.visible = false;
+      this.telegraphPool.push(line);
     }
 
     buildWorld() {
@@ -531,8 +587,24 @@
       }
       this.jetObj = createJetMesh(jetDef, { shielded: this.jet.shields > 0 });
       this.jetIdBuilt = jetDef.id;
-      this.trailNormalMat.color.set(jetDef.flame);
+      this.trailNormalColor.set(jetDef.flame);
+      this._cachedMults = null;
+      this._forceRender = true;
       this.scene.add(this.jetObj.group);
+    }
+
+    setSuspended(flag) {
+      const next = Boolean(flag);
+      if (this.suspended === next) return;
+      this.suspended = next;
+      if (!next) {
+        this.lastFrame = performance.now();
+        this._forceRender = true;
+      }
+    }
+
+    invalidateStats() {
+      this._cachedMults = null;
     }
 
     resize() {
@@ -542,6 +614,7 @@
       this.camera.aspect = this.width / this.height;
       this.camera.updateProjectionMatrix();
       this.renderer.setSize(this.width, this.height, false);
+      this._forceRender = true;
     }
 
     getScreenAngle() {
@@ -725,12 +798,17 @@
         this.hidden = document.hidden;
         if (this.hidden) {
           this.endDrag();
+          this.save.flushSave?.();
           if (this.state === 'playing') {
             this.togglePause();
           }
         } else {
           this.lastFrame = performance.now();
+          this._forceRender = true;
         }
+      });
+      window.addEventListener('pagehide', () => {
+        this.save.flushSave?.();
       });
 
       // Resilient WebGL context loss / restore handling
@@ -744,6 +822,7 @@
         this.contextLost = false;
         this.skyTex.needsUpdate = true;
         this.lastFrame = performance.now();
+        this._forceRender = true;
         this.cb.onToast?.('Graphics restored', 'emerald');
       });
 
@@ -821,6 +900,7 @@
     }
 
     getUpgradeMultipliers() {
+      if (this._cachedMults) return this._cachedMults;
       const jet = this.getActiveJet();
       const u = this.save.data.upgrades || {};
       const jp = jet.perks || {};
@@ -828,7 +908,7 @@
       const windbreaker = this.hasPerk('windbreaker');
       const hyperCap = this.hasPerk('hyper_cap');
       const goldRush = this.hasPerk('gold_rush');
-      return {
+      this._cachedMults = {
         handling: (jp.handling || 1) * (1 + (u.engine || 0) * 0.06),
         boostRate: (jp.boostRate || 1) * (1 + (u.engine || 0) * 0.06) * (windbreaker ? 1.2 : 1),
         magnetRadius: (4.6 + (u.magnet || 0) * 0.85) * (jp.magnet || 1),
@@ -846,14 +926,15 @@
         nearMissBoost: jp.nearMissBoost || 1,
         windResist: windbreaker ? 0.2 : 1.0,
       };
+      return this._cachedMults;
     }
 
     clearDynamicEntities() {
       for (const ob of this.obstacles) {
         this.scene.remove(ob.mesh);
         if (ob.telegraphLine) {
-          this.scene.remove(ob.telegraphLine);
-          disposeObject(ob.telegraphLine);
+          this.releaseTelegraph(ob.telegraphLine);
+          ob.telegraphLine = null;
         }
       }
       this.obstacles.length = 0;
@@ -868,14 +949,24 @@
       }
       this.arches.length = 0;
 
-      for (const p of this.particlePool) {
-        p.active = false;
-        p.mesh.visible = false;
+      for (let i = 0; i < this.particlePool.length; i++) {
+        this.particlePool[i].active = false;
+        if (this.particleMesh) this.particleMesh.setMatrixAt(i, this._zeroMatrix);
       }
-      for (const t of this.trailPool) {
-        t.active = false;
-        t.mesh.visible = false;
+      if (this.particleMesh) {
+        this.particleMesh.instanceMatrix.needsUpdate = true;
+        this.particleMesh.visible = false;
       }
+
+      for (let i = 0; i < this.trailPool.length; i++) {
+        this.trailPool[i].active = false;
+        if (this.trailMesh) this.trailMesh.setMatrixAt(i, this._zeroMatrix);
+      }
+      if (this.trailMesh) {
+        this.trailMesh.instanceMatrix.needsUpdate = true;
+        this.trailMesh.visible = false;
+      }
+
       for (const b of this.bulletPool) {
         b.active = false;
         b.mesh.visible = false;
@@ -892,6 +983,7 @@
       window.soundEngine.unlock();
       window.soundEngine.click();
       this.clearDynamicEntities();
+      this._cachedMults = null;
       const mults = this.getUpgradeMultipliers();
 
       this.state = 'playing';
@@ -996,11 +1088,14 @@
       if (this.state === 'playing') {
         this.state = 'paused';
         this.endDrag();
+        this.save.flushSave?.();
+        this._forceRender = true;
         window.soundEngine.click();
         this.cb.onStateChange?.(this.state);
       } else if (this.state === 'paused') {
         this.state = 'playing';
         this.lastFrame = performance.now();
+        this._forceRender = true;
         if (this.save.data.controlMode === 'tilt' && this.tiltHasData) {
           this.calibrateTilt(false);
         }
@@ -1167,17 +1262,18 @@
     }
 
     adaptQuality(frameMs, dt) {
-      if (this.state !== 'playing') return;
+      if (this.state !== 'playing' || frameMs > 120) return;
       this.avgFrameMs = this.avgFrameMs * 0.92 + frameMs * 0.08;
       if (this.perfCooldown > 0) {
         this.perfCooldown -= dt;
         return;
       }
-      if (this.avgFrameMs > 34 && this.currentDpr > 1.0) {
-        this.currentDpr = Math.max(1.0, Number((this.currentDpr - 0.25).toFixed(2)));
+      if (this.avgFrameMs > 24 && this.currentDpr > 0.85) {
+        this.currentDpr = Math.max(0.85, Number((this.currentDpr - 0.2).toFixed(2)));
         this.renderer.setPixelRatio(this.currentDpr);
         this.renderer.setSize(this.width, this.height, false);
-        this.perfCooldown = 4.0;
+        this.perfCooldown = 2.0;
+        this._forceRender = true;
       }
     }
 
@@ -1185,7 +1281,7 @@
       this.lastFrame = performance.now();
       const tick = (now) => {
         this.rafId = requestAnimationFrame(tick);
-        if (this.hidden || this.contextLost) return;
+        if (this.hidden || this.contextLost || this.suspended) return;
 
         const rawMs = now - this.lastFrame;
         this.lastFrame = now;
@@ -1196,8 +1292,12 @@
 
         if (this.state === 'playing' || this.state === 'menu') {
           this.update(dt);
+          this.renderScene();
+          this._forceRender = false;
+        } else if (this._forceRender) {
+          this.renderScene();
+          this._forceRender = false;
         }
-        this.renderScene();
       };
       this.rafId = requestAnimationFrame(tick);
     }
@@ -1534,36 +1634,56 @@
     }
 
     updateTrail(dt) {
+      if (!this.trailMesh) return;
+      let colorDirty = false;
       this.trailSpawnAccum += dt;
       const interval = this.jet.flipActive ? 0.018 : 0.032;
       if (this.trailSpawnAccum >= interval) {
         this.trailSpawnAccum = 0;
-        const mat = this.jet.boostTimer > 0 ? this.trailBoostMat : this.trailNormalMat;
+        const spawnColor = this.jet.boostTimer > 0 ? this.trailBoostColor : this.trailNormalColor;
         const visualRoll = this.jet.roll + this.getSideFlipAngle();
         const cosR = Math.cos(visualRoll);
         const sinR = Math.sin(visualRoll);
-        [-1.85, 1.85].forEach((ox) => {
-          const slot = this.trailPool[this.trailCursor];
-          this.trailCursor = (this.trailCursor + 1) % this.trailPool.length;
+        const len = this.trailPool.length;
+        for (let s = 0; s < 2; s++) {
+          const ox = s === 0 ? -1.85 : 1.85;
+          const idx = this.trailCursor;
+          this.trailCursor = (idx + 1) % len;
+          const slot = this.trailPool[idx];
           slot.active = true;
           slot.life = 1;
-          slot.mesh.material = mat;
-          slot.mesh.visible = true;
-          slot.mesh.scale.setScalar(1);
-          slot.mesh.position.set(this.jet.x + ox * cosR, this.jet.y + ox * sinR, 1.4);
-        });
-      }
-      for (const t of this.trailPool) {
-        if (!t.active) continue;
-        t.mesh.position.z += this.speed * 0.9 * dt;
-        t.life -= dt * 2.8;
-        if (t.life <= 0) {
-          t.active = false;
-          t.mesh.visible = false;
-        } else {
-          t.mesh.scale.setScalar(t.life);
+          slot.x = this.jet.x + ox * cosR;
+          slot.y = this.jet.y + ox * sinR;
+          slot.z = 1.4;
+          this.trailMesh.setColorAt(idx, spawnColor);
+          colorDirty = true;
         }
       }
+
+      let matrixDirty = false;
+      let anyActive = false;
+      const tmp = this._tmpObj;
+      tmp.rotation.set(0, 0, 0);
+      for (let i = 0; i < this.trailPool.length; i++) {
+        const t = this.trailPool[i];
+        if (!t.active) continue;
+        t.z += this.speed * 0.9 * dt;
+        t.life -= dt * 2.8;
+        matrixDirty = true;
+        if (t.life <= 0) {
+          t.active = false;
+          this.trailMesh.setMatrixAt(i, this._zeroMatrix);
+        } else {
+          tmp.position.set(t.x, t.y, t.z);
+          tmp.scale.setScalar(t.life);
+          tmp.updateMatrix();
+          this.trailMesh.setMatrixAt(i, tmp.matrix);
+          anyActive = true;
+        }
+      }
+      if (colorDirty && this.trailMesh.instanceColor) this.trailMesh.instanceColor.needsUpdate = true;
+      if (matrixDirty) this.trailMesh.instanceMatrix.needsUpdate = true;
+      this.trailMesh.visible = anyActive;
     }
 
     spawnObstaclePattern() {
@@ -1577,13 +1697,7 @@
       const spawnMissile = (zOff = 0) => {
         const x = (Math.random() * 2 - 1) * (this.boundX - 1.5);
         const y = this.minY + 0.8 + Math.random() * (this.maxY - this.minY - 1.6);
-        const lineGeo = new THREE.BufferGeometry().setFromPoints([
-          new THREE.Vector3(x, y, 8),
-          new THREE.Vector3(x, y, -165),
-        ]);
-        const lineMat = new THREE.LineBasicMaterial({ color: 0xf87171, transparent: true, opacity: 0.85 });
-        const line = new THREE.Line(lineGeo, lineMat);
-        this.scene.add(line);
+        const line = this.acquireTelegraph(x, y);
         const mesh = createObstacleMesh('missile', {}, mainHex, edgeHex);
         mesh.position.set(x, y, spawnZ + zOff);
         mesh.visible = false;
@@ -1804,8 +1918,7 @@
       const ob = this.obstacles[i];
       this.scene.remove(ob.mesh);
       if (ob.telegraphLine) {
-        this.scene.remove(ob.telegraphLine);
-        disposeObject(ob.telegraphLine);
+        this.releaseTelegraph(ob.telegraphLine);
         ob.telegraphLine = null;
       }
       this.obstacles.splice(i, 1);
@@ -1823,13 +1936,12 @@
           if (ob.telegraph > 0) {
             ob.telegraph -= dt;
             if (ob.telegraphLine) {
-              ob.telegraphLine.material.opacity = 0.25 + 0.65 * Math.abs(Math.sin(this.time * 28));
+              this.telegraphMat.opacity = 0.25 + 0.65 * Math.abs(Math.sin(this.time * 28));
             }
             if (ob.telegraph <= 0) {
               ob.mesh.visible = true;
               if (ob.telegraphLine) {
-                this.scene.remove(ob.telegraphLine);
-                disposeObject(ob.telegraphLine);
+                this.releaseTelegraph(ob.telegraphLine);
                 ob.telegraphLine = null;
               }
             }
@@ -2030,6 +2142,8 @@
         mults.xpMult
       );
       this.state = 'checkpoint';
+      this.save.flushSave?.();
+      this._forceRender = true;
       this.cb.onCheckpoint?.({
         number: this.checkpoints,
         biomeName: this.getCurrentBiomeName(),
@@ -2111,6 +2225,7 @@
 
     finishRun() {
       this.state = 'gameover';
+      this._forceRender = true;
       const mults = this.getUpgradeMultipliers();
       const distBonusCredits = Math.round((this.distance / 28) * mults.bountyMult);
       this.runCredits += distBonusCredits;
@@ -2163,36 +2278,64 @@
     }
 
     emitBurst(x, y, z, count, colorHex, speed = 12) {
-      for (let i = 0; i < count; i++) {
-        const slot = this.particlePool[this.particleCursor];
-        this.particleCursor = (this.particleCursor + 1) % this.particlePool.length;
+      if (!this.particleMesh) return;
+      const clamped = Math.min(count, 14);
+      const len = this.particlePool.length;
+      this._burstColor.setHex(colorHex);
+      const tmp = this._tmpObj;
+      tmp.rotation.set(0, 0, 0);
+      tmp.scale.setScalar(1);
+      tmp.position.set(x, y, z);
+      tmp.updateMatrix();
+      for (let i = 0; i < clamped; i++) {
+        const idx = this.particleCursor;
+        this.particleCursor = (idx + 1) % len;
+        const slot = this.particlePool[idx];
         slot.active = true;
         slot.life = 1;
+        slot.x = x;
+        slot.y = y;
+        slot.z = z;
+        slot.rx = 0;
         slot.vx = (Math.random() - 0.5) * speed * 1.4;
         slot.vy = (Math.random() - 0.5) * speed * 1.4;
         slot.vz = (Math.random() - 0.5) * speed * 1.2;
-        slot.mesh.material.color.setHex(colorHex);
-        slot.mesh.position.set(x, y, z);
-        slot.mesh.scale.setScalar(1);
-        slot.mesh.visible = true;
+        this.particleMesh.setColorAt(idx, this._burstColor);
+        this.particleMesh.setMatrixAt(idx, tmp.matrix);
       }
+      if (this.particleMesh.instanceColor) this.particleMesh.instanceColor.needsUpdate = true;
+      this.particleMesh.instanceMatrix.needsUpdate = true;
+      this.particleMesh.visible = true;
     }
 
     updateParticles(dt) {
-      for (const p of this.particlePool) {
+      if (!this.particleMesh) return;
+      let matrixDirty = false;
+      let anyActive = false;
+      const tmp = this._tmpObj;
+      for (let i = 0; i < this.particlePool.length; i++) {
+        const p = this.particlePool[i];
         if (!p.active) continue;
-        p.mesh.position.x += p.vx * dt;
-        p.mesh.position.y += p.vy * dt;
-        p.mesh.position.z += p.vz * dt;
-        p.mesh.rotation.x += dt * 6;
+        p.x += p.vx * dt;
+        p.y += p.vy * dt;
+        p.z += p.vz * dt;
+        p.rx += dt * 6;
         p.life -= dt * 1.9;
+        matrixDirty = true;
         if (p.life <= 0) {
           p.active = false;
-          p.mesh.visible = false;
+          this.particleMesh.setMatrixAt(i, this._zeroMatrix);
         } else {
-          p.mesh.scale.setScalar(p.life);
+          tmp.position.set(p.x, p.y, p.z);
+          tmp.rotation.set(p.rx, 0, 0);
+          tmp.scale.setScalar(p.life);
+          tmp.updateMatrix();
+          this.particleMesh.setMatrixAt(i, tmp.matrix);
+          anyActive = true;
         }
       }
+      if (matrixDirty) this.particleMesh.instanceMatrix.needsUpdate = true;
+      this.particleMesh.visible = anyActive;
     }
 
     applyBiomeVisuals(t, forceSky = false) {
@@ -2215,7 +2358,7 @@
       lerpColorInto(this.weatherMat.color, a.weatherColor || '#ffffff', b.weatherColor || '#ffffff', t);
       this.weatherMat.opacity = b.weather === 'rain' ? 0.58 : b.weather === 'snow' ? 0.78 : b.weather === 'dust' || b.weather === 'space' ? 0.55 : 0;
 
-      if (forceSky || this.time - this.lastSkyUpdate > 0.1) {
+      if (forceSky || this.time - this.lastSkyUpdate > 0.18) {
         this.lastSkyUpdate = this.time;
         updateSkyCanvas(
           this.skyCanvas,
